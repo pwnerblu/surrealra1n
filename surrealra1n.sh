@@ -869,6 +869,10 @@ elif [[ $dist == 3 ]]; then
     gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
+    gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
+    gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
+    cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
+    gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
     rm -rf "ipadmini4-ipados16-patches"
     #
     curl -L -o bin/dtree_patcher https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/dtree_patcher
@@ -1038,6 +1042,10 @@ elif [[ $dist == 4 ]]; then
     gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
+    gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
+    gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
+    cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
+    gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
     rm -rf "ipadmini4-ipados16-patches"
     #
     curl -L -o bin/dtree_patcher https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/dtree_patcher
@@ -5057,7 +5065,7 @@ sudo mv -v $IBEC work/
 ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
 ./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
 ./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patched
-./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch -b "wdt=-1"
+./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch -b "wdt=-1 serial=3"
 ./bin/iBootpatch4 -R -i work/iBEC.patch -o work/iBEC.patched
 ./bin/img4 -i work/iBSS.patched -o $bootdir/iBSS.img4 -A -T ibss -M $im4m
 ./bin/img4 -i work/iBEC.patched -o $bootdir/iBEC.img4 -A -T ibec -M $im4m
@@ -5083,14 +5091,14 @@ cryptex_app_dmg=$(find_dmg tmp2 smallest)
 rootfs_15_dmg=$(find_dmg tmp1 largest)
 rootfs_16_dmg=$(find_dmg tmp2 largest)
 rootfs_16_tv_dmg=$(find_dmg tmp3 largest)
+# Rootfs hax. Cryptex
+curl -L -o work/rootfs.dmg https://github.com/pwnerblu/extra-resources-ipad1/releases/download/1.0/template.dmg
+hdiutil resize -size 11500m work/rootfs.dmg
 hdiutil attach $cryptex_os_dmg -mountpoint cryptexOS
 hdiutil attach $cryptex_app_dmg -mountpoint cryptexApp
 hdiutil attach $rootfs_16_dmg -mountpoint rootfs16base
 hdiutil attach $rootfs_15_dmg -mountpoint rootfs15
 hdiutil attach $rootfs_16_tv_dmg -mountpoint rootfs16tv
-# Rootfs hax. Cryptex
-curl -L -o work/rootfs.dmg https://github.com/pwnerblu/extra-resources-ipad1/releases/download/1.0/template.dmg
-hdiutil resize -size 11500m work/rootfs.dmg
 sudo hdiutil attach work/rootfs.dmg -mountpoint rootfs16
 sudo diskutil enableOwnership rootfs16
 sudo mount -urw rootfs16
@@ -5101,8 +5109,8 @@ sudo rm -rf rootfs16/System/Cryptexes/OS
 sudo rm -rf rootfs16/System/Cryptexes/App
 sudo mkdir rootfs16/System/Cryptexes/OS
 sudo mkdir rootfs16/System/Cryptexes/App
-sudo rsync -a cryptexOS/ rootfs16/System/Cryptexes/OS
-sudo rsync -a cryptexApp/ rootfs16/System/Cryptexes/App
+sudo rsync -av cryptexOS/ rootfs16/System/Cryptexes/OS
+sudo rsync -av cryptexApp/ rootfs16/System/Cryptexes/App
 sudo mv -v rootfs16/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Caches/com.apple.dyld
 # More hax. mini 4 specific files, remove dext.
 sudo find rootfs15 -iregex '.*j9[6-7].*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs15(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs15/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs16/${dirname}"; cp -anv "{}" "rootfs16/${dirname}/${filename}";' \;
@@ -5114,6 +5122,26 @@ sudo ./bin/agxextractor rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16
 sudo ./bin/ldid -S rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+sudo cp -av rootfs15/Library/Audio/Plug-Ins rootfs16/Library/Audio
+sudo cp -av rootfs15/System/Library/PrivateFrameworks/H6ISPServices.framework rootfs16/System/Library/PrivateFrameworks
+#if [[ $VERSION != 16.1* ]]; then
+#    # 16.2 and newer breaks locationd for some reason, bring over the tvOS locationd
+#    #echo "CoreLocation"
+#    #sudo rm -rf rootfs16/System/Library/DataClassMigrators/CoreLocationMigrator.migrator
+#    sudo cp -v rootfs16tv/usr/libexec/locationd rootfs16/usr/libexec
+#fi
+# Fix rotation
+echo "oscar"
+sudo cp -v rootfs15/usr/libexec/oscard rootfs16/usr/libexec/oscard
+./bin/oscardpatcher rootfs16/usr/libexec/oscard work/oscard.patch
+./bin/ldid -e rootfs16/usr/libexec/oscard > work/ents.plist
+./bin/ldid -Swork/ents.plist work/oscard.patch
+sudo cp -v work/oscard.patch rootfs16/usr/libexec/oscard
+sudo cp -v rootfs15/System/Library/LaunchDaemons/com.apple.oscard.plist rootfs16/System/Library/LaunchDaemons/com.apple.oscard.plist
+sudo cp -av rootfs15/usr/standalone/firmware/oscar rootfs16/usr/standalone/firmware
+sudo ./bin/oscarlaunchd rootfs16/System/Library/xpc/launchd.plist rootfs15/System/Library/xpc/launchd.plist
+sudo rm -rf rootfs16/System/Library/xpc/launchd.plist.sig
+sudo codesign -s - -f --timestamp=none --identifier com.apple.xpc.launchd-composed --digest-algorithm=sha1,sha256 --pagesize 4096 --detached rootfs16/System/Library/xpc/launchd.plist.sig rootfs16/System/Library/xpc/launchd.plist && sudo codesign --verify --strict --detached rootfs16/System/Library/xpc/launchd.plist.sig rootfs16/System/Library/xpc/launchd.plist && codesign -d --verbose=6 -r- --detached rootfs16/System/Library/xpc/launchd.plist.sig rootfs16/System/Library/xpc/launchd.plist
 # I guess rootfs Hax done.
 hdiutil detach rootfs16
 hdiutil detach rootfs15
@@ -5138,18 +5166,23 @@ hdiutil detach cryptexApp
 ./bin/apfs-tool work/ramdisk.raw add work/restored_patch usr/local/bin/restored_external
 ./bin/apfs-tool work/ramdisk.raw chmod 755 usr/local/bin/restored_external
 ./bin/img4 -i work/ramdisk.raw -o $restore_ramdisk_dmg_15 -A -T rdsk
+./bin/img4 -i tmp2/kernelcache.release.ipad6f -o work/kernel-ipad5.raw
 rm -rf tmp2
 rm -rf $rootfs_16_tv_dmg
 rm -rf $rootfs_15_dmg
-./bin/img4 -i tmp3/kernelcache.release.j42d -o work/kernel.raw
+./bin/img4 -i tmp3/kernelcache.release.j42d -o work/kernel.raw -e work/extra.bin
 ./bin/img4 -i tmp1/$KERNEL -o work/kernel-ipad.raw
-./bin/pmupatcher work/kernel.raw work/kernel.patch
+./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw
+./bin/trmdisable work/kernel-fun.raw work/kernel-fun2.raw
+./bin/pmupatcher work/kernel-fun2.raw work/kernel.patch
 ./bin/sbxpatcher work/kernel.patch
 ./bin/mtkextpatcher work/kernel.patch work/kernel.patch2
 ./bin/wlanhashfix work/kernel.patch2 work/kernel-ipad.raw work/kernel.patch3
 ./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
-./bin/kerneldiff2 work/kernel.raw work/kernel.patch4 work/kernel.diff
-./bin/img4 -i tmp3/kernelcache.release.j42d -o tmp1/$KERNEL -T krnl -P work/kernel.diff
+./bin/img4tool -c work/kernel.im4p -t krnl --compression complzss work/kernel.patch4
+./bin/img4 -i work/kernel.im4p -z -o work/kernel.final.compress
+cat work/kernel.final.compress work/extra.bin > work/kernel.final
+./bin/img4 -i work/kernel.final -o tmp1/$KERNEL -A -T krnl
 rm -rf tmp3
 hdiutil convert -format ULFO -o $rootfs_15_dmg work/rootfs.dmg
 asr imagescan --source $rootfs_15_dmg
@@ -5159,7 +5192,7 @@ ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-76437/E826C
 ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
 ./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
 ./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patch
-./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch 
+./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch #-b "rd=md0 debug=0x2014e wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1 serial=3"
 ./bin/img4 -i work/iBSS.patch -o tmp1/Firmware/dfu/$IBSS -A -T ibss
 ./bin/img4 -i work/iBEC.patch -o tmp1/Firmware/dfu/$IBEC -A -T ibec
 rm -rf work
@@ -5200,9 +5233,8 @@ fi
 
 echo "Here is the following known issues:"
 echo "1. Touch ID does not work"
-echo "2. Rotation is not working"
-echo "3. Audio is not working, USB accessories are not working, Camera not working"
-echo "4. Potentially other issues. Jailbreaking will not work either"
+echo "2. App Store, AirDrop, certain services are broken."
+echo "3. Potentially other issues. Jailbreaking will not work either"
 read -p "Press enter to continue"
 dfu_helper
 pwn_device
