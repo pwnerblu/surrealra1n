@@ -5649,6 +5649,334 @@ fi
 
 }
 
+create_custom_ios13_ipsw(){
+
+mkdir -p work
+mkdir -p restorefiles/$IDENTIFIER/$VERSION
+restoredir="restorefiles/$IDENTIFIER/$VERSION"
+unzip "$IPSW_PATH" -d tmp2
+unzip "$IPSW_PATH_LATEST" -d tmp1
+unzip "$IPSW_PATH_DONOR" -d tmp3
+restore_ramdisk_dmg=$(find_dmg tmp2 smallest)
+rootfs_12_dmg=$(find_dmg tmp1 largest)
+rootfs_13_dmg=$(find_dmg tmp2 largest)
+rootfs_13_ipad_dmg=$(find_dmg tmp3 largest)
+rootfs_13_dmg_name=${rootfs_13_dmg##*/}
+rootfs_12_dmg_name=${rootfs_12_dmg##*/}
+if [[ $VERSION == 13.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/091-99496/DCDE77CC-D986-11E9-AC76-A120DCDBD6A3/iPhone_4.7_13.1_17A844_Restore.ipsw"
+elif [[ $VERSION == 13.1.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-18421/E8F8D60E-DED8-11E9-A685-B200DC34986D/iPhone_4.7_13.1.1_17A854_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.1.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-22597/37272F4C-E18B-11E9-9F72-B96496A9EC6E/iPhone_4.7_13.1.2_17A860_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.1.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-30582/2A093596-EB7A-11E9-9505-C810329334FA/iPhone_4.7_13.1.3_17A878_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/041-81237/FC3D299A-F4E5-11E9-8B5E-B8C134390AC5/iPhone_4.7_13.2_17B84_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.2.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-44764/8C70B8EE-FEB7-11E9-A907-8BA5C8948948/iPhone_4.7_13.2.2_17B102_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.2.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-49226/779BBAEC-0699-11EA-90BD-E7814E39EDC0/iPhone_4.7_13.2.3_17B111_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-61296/1EFCEDB4-179E-11EA-B3B3-D73E73E9483A/iPhone_4.7_13.3_17C54_Restore.ipsw"
+elif [[ $VERSION == 13.3.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/061-40755/14CBA7B2-A991-4576-A35D-DC6FD20AD078/iPhone_4.7_13.3.1_17D50_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.3.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.4 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/041-42891/8A1E8275-50BE-4BE4-B6F0-B66E3B2DD32A/iPhone_4.7_13.4_17E255_Restore.ipsw"
+elif [[ $VERSION == 13.4.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/061-91200/C441212E-ED23-4C29-8154-7CA399789F04/iPhone_4.7_13.4.1_17E262_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.5 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-72111/8BEB34D4-5B1E-4965-A6F2-D379C0F06807/iPhone_4.7_13.5_17F75_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.5.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SpringFCS/fullrestores/001-09206/5B63483A-A082-11EA-884D-8CEDF1CFE6E8/iPhone_4.7_13.5.1_17F80_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.6 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerSeed/fullrestores/061-93030/3DCE8FA6-CA00-4B08-958D-5F60944CB8AE/iPhone_4.7_13.6_17G68_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.6.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-29260/77973A75-1135-447E-A73C-87DE328279C2/iPhone_4.7_13.6.1_17G80_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.7 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-42024/73041E63-F21C-4688-8BF2-3F8FD1C4A34E/iPhone_4.7_13.7_17H35_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.0 && $BUILD == 18A5319i ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerSeed/fullrestores/001-24195/0BBDF968-D415-4F92-B58B-E604A9FAACE6/iPhone_4.7_14.0_18A5319i_Restore.ipsw"
+fi
+( cd work && sudo ../bin/pzb -g kernelcache.release.n71 $url_13kdonor )
+# DeviceTree
+if [[ $VERSION == 13.1* || $VERSION == 13.2* || $VERSION == 13.3* ]]; then
+    ./bin/img4 -i hax/DeviceTree.$BOARDID.$VERSION.im4p -o work/DeviceTree.raw
+    perl -pi -e 's/content-protect/content-protecV/g' work/DeviceTree.raw # disable data volume encryption temporarily as we are using iOS 12 SEP
+    ./bin/img4 -i work/DeviceTree.raw -o tmp1/Firmware/all_flash/$DEVICETREE -A -T dtre
+else
+    cp -v hax/DeviceTree.$BOARDID.$VERSION.im4p tmp1/Firmware/all_flash/$DEVICETREE
+fi
+#
+./bin/apfs-dmg extract $rootfs_13_dmg work/rootfs13.dmg
+if [[ $VERSION == 14.* ]]; then
+    grow_to="6600000000"
+    #cp -v tmp2/Firmware/$rootfs_13_dmg_name.trustcache tmp1/Firmware/$rootfs_12_dmg_name.trustcache
+else
+    grow_to="6400000000"
+fi
+./bin/apfs-tool work/rootfs13.dmg grow $grow_to
+hdiutil attach $rootfs_12_dmg -mountpoint rootfs12
+hdiutil attach work/rootfs13.dmg -mountpoint rootfs13
+hdiutil attach $rootfs_13_ipad_dmg -mountpoint rootfs13ipad
+# Copy touch 6 specific files. Also work on trustcache fix.
+find rootfs12 -iregex '.*n102.*' -type f > work/list.txt
+find rootfs12/System/Library/Extensions/AGXMetalA8.bundle > work/list2.txt
+find rootfs12/usr/share/firmware/wifi > work/list3.txt
+find rootfs12 -iregex '.*n102.*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs12(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs12/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs13/${dirname}"; cp -anv "{}" "rootfs13/${dirname}/${filename}";' \;
+cp -av rootfs12/usr/share/firmware/wifi rootfs13/usr/share/firmware
+if [[ $VERSION == 14.* ]]; then
+    # PlatformConfig stuff.
+    cp -v rootfs13/usr/share/firmware/wifi/baccus-2-PlatformConfig.plist rootfs13/usr/share/firmware/wifi/bacchus-PlatformConfig.plist
+    addition="-14"
+else
+    addition=""
+fi
+# bluetoothd fixup
+cp -v rootfs12/usr/sbin/BlueTool rootfs13/usr/sbin
+./bin/bluetoothdpatcher$addition rootfs13/usr/sbin/bluetoothd work/bluetoothd.patch
+./bin/ldid -e rootfs13/usr/sbin/bluetoothd > work/ents.plist
+./bin/ldid -Swork/ents.plist work/bluetoothd.patch
+cp -v work/bluetoothd.patch rootfs13/usr/sbin/bluetoothd
+chmod 755 rootfs13/usr/sbin/bluetoothd
+# Partial camera fix. Fixes flashlight fully
+cp -av rootfs13ipad/System/Library/PrivateFrameworks/H6ISPServices.framework rootfs13/System/Library/PrivateFrameworks
+# Proper graphics acceleration fixup
+cp -av rootfs13ipad/System/Library/Extensions/AGXMetalA8.bundle rootfs13/System/Library/Extensions
+cp -v rootfs13ipad/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64 rootfs13/System/Library/Caches/com.apple.dyld
+# trustcache (doesnt work 100% yet)
+#./bin/img4 -i tmp2/Firmware/$rootfs_13_dmg_name.trustcache -o work/trustcache.raw
+#./bin/trustcache append work/trustcache.raw $(cat work/list.txt)
+#./bin/trustcache append work/trustcache.raw $(cat work/list2.txt)
+#./bin/trustcache append work/trustcache.raw $(cat work/list3.txt)
+#./bin/trustcache append work/trustcache.raw rootfs12/usr/sbin/BlueTool
+#./bin/trustcache append work/trustcache.raw rootfs13/usr/sbin/bluetoothd
+#./bin/trustcache append work/trustcache.raw rootfs13/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
+#./bin/img4 -i work/trustcache.raw -o tmp1/Firmware/$rootfs_12_dmg_name.trustcache -A -T trst
+# Patch kernels!
+./bin/img4 -i tmp3/kernelcache.release.ipad5 -o work/kernel.raw
+./bin/img4 -i work/kernelcache.release.n71 -o work/kernel-6s.raw
+./bin/kextport$addition work/kernel.raw work/kernel-6s.raw work/kernel-chestnut.raw
+./bin/pmuipodhax$addition work/kernel-chestnut.raw work/kernel.patch
+./bin/mthaxipod$addition work/kernel.patch work/kernel.patch2
+./bin/wifihax$addition work/kernel.patch2 work/kernel.patch3 rootfs12/usr/share/firmware/wifi
+./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
+./bin/kerneldiff2 work/kernel.raw work/kernel.patch4 work/kernel.diff
+#./bin/kerneldiff2 work/kernel.raw work/kernel.patch3 work/kernel-boot.diff
+./bin/img4 -i tmp3/kernelcache.release.ipad5 -o tmp1/$KERNEL -T krnl -P work/kernel.diff
+./bin/img4 -i tmp3/kernelcache.release.ipad5 -o $restoredir/kernel.im4p -T rkrn -P work/kernel.diff
+# Done!
+hdiutil detach rootfs12
+hdiutil detach rootfs13
+hdiutil detach rootfs13ipad
+rm -rf "tmp3"
+rm -rf $rootfs_13_dmg
+./bin/apfs-dmg build work/rootfs13.dmg $rootfs_12_dmg
+asr imagescan --source $rootfs_12_dmg
+cd tmp1
+zip -0 -r ../custom.ipsw *
+cd ..
+rm -rf "tmp1"
+mv -v custom.ipsw $restoredir/custom.ipsw
+# rdsk prep
+./bin/img4 -i $restore_ramdisk_dmg -o work/ramdisk.raw
+./bin/hfsplus work/ramdisk.raw extract usr/sbin/asr work/asr
+./bin/asr64_patcher work/asr work/asr_patched
+./bin/ldid -e work/asr > work/ents.plist
+./bin/ldid -Swork/ents.plist work/asr_patched
+./bin/hfsplus work/ramdisk.raw rm usr/sbin/asr 
+./bin/hfsplus work/ramdisk.raw add work/asr_patched usr/sbin/asr
+./bin/hfsplus work/ramdisk.raw chmod 100755 usr/sbin/asr
+if [[ $VERSION == 14.* ]]; then 
+    ./bin/hfsplus work/ramdisk.raw extract usr/local/bin/restored_external work/restored_external
+    ./bin/skipssv work/restored_external work/restored_patch
+    ./bin/ldid -e work/restored_external > work/ents.plist
+    ./bin/ldid -Swork/ents.plist work/restored_patch
+    ./bin/hfsplus work/ramdisk.raw rm usr/local/bin/restored_external
+    ./bin/hfsplus work/ramdisk.raw add work/restored_patch usr/local/bin/restored_external
+    ./bin/hfsplus work/ramdisk.raw chmod 100755 usr/local/bin/restored_external
+fi
+# pack rdsk into im4p
+./bin/img4 -i work/ramdisk.raw -o $restoredir/ramdisk.im4p -A -T rdsk
+# Wrap up
+rm -rf "tmp2"
+rm -rf "work"
+
+}
+
+install_ios13(){
+
+if [[ -z "$IPSW_PATH" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH"
+    exit 1
+fi
+if [[ -z "$IPSW_PATH_LATEST" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH_LATEST" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH_LATEST"
+    exit 1
+fi
+if [[ -z "$IPSW_PATH_DONOR" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH_DONOR" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH_DONOR"
+    exit 1
+fi
+
+echo "What does not work:"
+echo "1. Rotation"
+echo "2. Some other issues that may not be mentioned"
+echo "3. Jailbreaking"
+if [[ $VERSION == 14.* ]]; then
+    echo "4. Camera"
+fi
+echo "What works:"
+echo "1. Native device activation via Apple's Servers"
+if [[ $VERSION == 14.* ]]; then
+    echo "2. Flashlight"
+else
+    echo "2. Flashlight, and partial camera functionality (rear camera capturing is broken, front capturing 100% works)"
+fi
+echo "3. Wi-Fi"
+echo "4. Audio"
+echo "5. Bluetooth (partially, but not confirmed to 100% work)"
+echo "6. Wallpaper, battery charge level status, maybe other things"
+echo "7. SEP functionality (not all of SEP is confirmed yet though)"
+read -p "Press enter to continue"
+
+restoredir="restorefiles/$IDENTIFIER/$VERSION"
+
+if [[ ! -f "$restoredir/custom.ipsw" ]] && [[ ! -f "$restoredir/ramdisk.im4p" ]] && [[ ! -f "$restoredir/kernel.im4p" ]]; then
+    echo "Restore files does not exist, making new ones"
+    create_custom_ios13_ipsw
+else
+    echo "Restore files already exist"
+    read -p "Would you like to make new ones? (y/n): " restorefiles_remake
+    if [[ $restorefiles_remake == Y || $restorefiles_remake == y ]]; then
+        rm -rf "$restoredir"
+        create_custom_ios13_ipsw
+    fi
+fi
+
+dfu_helper
+pwn_device
+echo "Fetching shsh blobs for iOS $LATEST_VERSION"
+rm -rf "shsh"
+mkdir -p shsh
+mkdir -p boot
+ECID=$(./bin/irecovery -q 2>/dev/null | grep "^ECID:" | cut -d ':' -f2 | xargs) || true
+echo "$VERSION" > boot/$ECID.txt
+sudo ./bin/tsschecker -d $IDENTIFIER -s -e $ECID -i $LATEST_VERSION --save-path shsh -b
+
+# Find the .shsh2 file in the shsh directory
+SHSH_PATH=$(find shsh -type f -name "*.shsh2" | head -n 1)
+if [[ -z "$SHSH_PATH" ]]; then
+    echo "No SHSH file found in the shsh folder. Aborting"
+    exit 1
+fi
+
+det_rsep_flag
+prepatch_ibssibec_fr
+if [[ $VERSION == 13.1* || $VERSION == 13.2* || $VERSION == 13.3* ]]; then
+    sepflag="--latest-sep"
+else
+    download_tvos13_sep
+    sepflag="--sep $sep_path --sep-manifest $manifest_path"
+fi
+while true; do
+    set +e
+    sudo FUTURERESTORE_I_SOLEMNLY_SWEAR_THAT_I_AM_UP_TO_NO_GOOD=1 \
+        ./futurerestore/futurerestore -t $SHSH_PATH --use-pwndfu --skip-blob --rdsk $restoredir/ramdisk.im4p \
+        --custom-latest $LATEST_VERSION \
+        --rkrn $restoredir/kernel.im4p $sepflag \
+        $updatebb_flag $rsep_flag $restoredir/custom.ipsw
+    EXIT_CODE=$?
+    set -e
+    if [[ $EXIT_CODE -eq 139 ]]; then
+        echo "futurerestore segfaulted (exit 139), retrying..."
+        sleep 2
+    else
+        break
+    fi
+done
+sleep 2
+prepare_boot_files
+
+}
+
+opts_menu_ipodtouch6_ios13(){
+
+if [[ $dist != 3 && $dist != 4 ]]; then
+    echo "Hax requires macOS!"
+    sleep 5
+    restore_utils
+    return
+fi
+clear
+echo "$INFO_TEXT"
+echo ""
+echo "iPod touch 6 iOS 13 is a tethered upgrade."
+echo "This will WIPE YOUR DEVICE and do a fresh iOS 13 install"
+echo "If you are looking to boot the device only, use Just Boot option."
+echo "After installing iOS 13, you must do a clean restore to head back to iOS 12 if you want to use iOS 12 again."
+echo ""
+echo "Options:"
+echo ""
+echo "1. Select Target IPSW (iPod touch 7, 13.x/14.0 beta 2)"
+echo "2. Select Base IPSW (iPod touch 6, $LATEST_VERSION)"
+echo "3. Select Donor IPSW (iPad mini 4, 13.x/14.0 beta 2)"
+echo "4. Install iOS 13 / 14.0 beta 2"
+echo "5. Back"
+read -p "Please input an option (1-4): " touch6_opts_select
+if [[ $touch6_opts_select == 1 ]]; then
+    ipsw_selector target
+    if [[ $VERSION == 14.0 && $BUILD == 18A5319i ]]; then
+        echo "iOS 14.0b2 experimental support"
+    elif [[ $VERSION != 13.* ]]; then
+        echo "Only iOS 13 or 14.0 beta 2 IPSW is allowed!"
+        exit 1
+    fi
+    opts_menu_ipodtouch6_ios13
+elif [[ $touch6_opts_select == 2 ]]; then
+    ipsw_selector base
+    opts_menu_ipodtouch6_ios13
+elif [[ $touch6_opts_select == 3 ]]; then
+    ipsw_selector donor
+    if [[ $VERSION_DONOR != $VERSION ]]; then
+        echo "Donor version must match your target version!"
+        exit 1
+    fi
+    opts_menu_ipodtouch6_ios13
+elif [[ $touch6_opts_select == 4 ]]; then
+    install_ios13
+elif [[ $touch6_opts_select == 5 ]]; then
+    reset_restore_vars
+    restore_utils
+fi
+
+}
+
 opts_menu_mini4_ipados16(){
 
 if [[ $dist != 3 && $dist != 4 ]]; then
