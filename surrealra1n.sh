@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3 beta 10"
+CURRENT_VERSION="v2.3 beta 11"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -5192,7 +5192,7 @@ ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-76437/E826C
 ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
 ./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
 ./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patch
-./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch #-b "rd=md0 debug=0x2014e wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1 serial=3"
+./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch -b "rd=md0 debug=0x2014e wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1 serial=3"
 ./bin/img4 -i work/iBSS.patch -o tmp1/Firmware/dfu/$IBSS -A -T ibss
 ./bin/img4 -i work/iBEC.patch -o tmp1/Firmware/dfu/$IBEC -A -T ibec
 rm -rf work
@@ -5235,6 +5235,7 @@ echo "Here is the following known issues:"
 echo "1. Touch ID does not work"
 echo "2. App Store, AirDrop, certain services are broken."
 echo "3. Potentially other issues. Jailbreaking will not work either"
+echo "4. Camera is not fully working, Rotation is not working"
 read -p "Press enter to continue"
 dfu_helper
 pwn_device
@@ -5671,12 +5672,16 @@ echo "2. Select Base IPSW (iPad mini 4 $LATEST_VERSION)"
 echo "3. Select Donor IPSW (Apple TV 4 16.x)"
 echo "4. Install iPadOS 16"
 echo "5. Back"
-read -p "Please input an option (1-3): " mini4_opts_16
+read -p "Please input an option (1-4): " mini4_opts_16
 if [[ $mini4_opts_16 == 1 ]]; then
     override_because_mini4_16="1" # set this to 1.
     ipsw_selector target
     if [[ $VERSION != 16.* ]]; then
         echo "iPadOS 16 IPSW is required"
+        exit 1
+    fi
+    if [[ $VERSION != 16.1* ]]; then
+        echo "Only iPadOS 16.1.x is supported at the moment!"
         exit 1
     fi
     opts_menu_mini4_ipados16
