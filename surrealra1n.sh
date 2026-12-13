@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3 beta 10"
+CURRENT_VERSION="v2.3 beta 11"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -552,7 +552,7 @@ fetch_firmware() {
         return 0
     elif [[ $override_because_mini4_16 == 1 ]] && [[ $IDENTIFIER == iPad5,1 ]]; then
         mkdir -p firmware_downloads/$IDENTIFIER
-        IPSW_PATH="firmware_downloads/$IDENTIFIER/20A5303i.ipsw"
+        IPSW_PATH="firmware_downloads/$IDENTIFIER/$download_version.ipsw"
 
         if [ -f "$IPSW_PATH" ]; then
             echo "IPSW file already exists at $IPSW_PATH"
@@ -563,7 +563,13 @@ fetch_firmware() {
             VERSION=$(grep -A1 "ProductVersion" work/BuildManifest.plist | grep -o '<string>[^<]*</string>' | head -1 | sed 's/<[^>]*>//g')
             return 0
         fi
-        url="https://updates.cdn-apple.com/2022SummerSeed/fullrestores/012-26209/175A6A7C-6E52-438A-8326-FC9DFEBB4E20/iPad_64bit_TouchID_ASTC_16.0_20A5303i_Restore.ipsw"
+        if [[ $download_version == 16.0b2 ]]; then
+            url="https://updates.cdn-apple.com/2022SummerSeed/fullrestores/012-26209/175A6A7C-6E52-438A-8326-FC9DFEBB4E20/iPad_64bit_TouchID_ASTC_16.0_20A5303i_Restore.ipsw"
+        elif [[ $download_version == 16.1 ]]; then
+            url="https://updates.cdn-apple.com/2022FallFCS/fullrestores/012-93170/0E98AA01-052C-470B-9A14-7D610C1A97C6/iPad_64bit_TouchID_ASTC_16.1_20B82_Restore.ipsw"
+        elif [[ $download_version == 16.1.1 ]]; then
+            url="https://updates.cdn-apple.com/2022FallFCS/fullrestores/012-96729/5F958E1B-4510-4755-B4C0-8AC5ED286F73/iPad_64bit_TouchID_ASTC_16.1.1_20B101_Restore.ipsw"
+        fi
 
         echo "Downloading firmware..."
         echo "Source: $url"
@@ -727,7 +733,12 @@ ipsw_selector(){
                 echo "If you want to Download iOS14.0 beta4(18A5342e) IPSW, Please enter 18A5342e below"
             fi
             if [[ $override_because_mini4_16 == 1 ]] && [[ $IDENTIFIER == iPad5,1 ]]; then
-                download_version="20A5303i"
+                read -p "Which 16.x version would you like to download: " download_version
+                if [[ $download_version != 16.* ]]; then
+                    echo "Version inputted is not 16.x!"
+                    echo "Not continuing!"
+                    exit 1
+                fi
             else
                 read -p "Which version would you like to download: " download_version
             fi
@@ -852,15 +863,17 @@ elif [[ $dist == 3 ]]; then
     curl -L -o kerneldiff.c https://gist.githubusercontent.com/pwnerblu/46021f9d633d579bf9e950f66679e37c/raw/93fc81591cfb4b04b5fab13144f68d877a42769d/kerneldiff.c
     gcc kerneldiff.c -o bin/kerneldiff2
     rm -rf kerneldiff.c
-    curl -L -o pmupatcher.c https://gist.githubusercontent.com/pwnerblu/26db9c4dcdfa45b40df3fc5d4bd60d7b/raw/0967b447bf7cdbabc2c78c6da9f02a7951a7090b/pmuhax.c
-    gcc pmupatcher.c -o bin/pmupatcher
-    rm -rf pmupatcher.c
-    curl -L -o sandbox.c https://gist.githubusercontent.com/pwnerblu/e5f470b786f7da4a1d3abd45fa1da475/raw/bc5451dab2bac43b75a298ddad87240840236364/sandbox.c
-    gcc sandbox.c -o bin/sbxpatcher
-    rm -rf sandbox.c
-    curl -L -o mtpatcher.c https://gist.githubusercontent.com/pwnerblu/7d7e6553f6a9c6943fe128bef0e9f4fe/raw/36937c78761948bfa35c233534e89eb38541bdc6/touchfix.c
-    gcc mtpatcher.c -o bin/mtkextpatcher
-    rm -rf mtpatcher.c
+    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches
+    gcc ipadmini4-ipados16-patches/pmuhax.c -o bin/pmupatcher
+    gcc ipadmini4-ipados16-patches/sandboxpatcher.c -o bin/sbxpatcher
+    gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
+    gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
+    gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
+    gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
+    gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
+    cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
+    gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
+    rm -rf "ipadmini4-ipados16-patches"
     #
     curl -L -o bin/dtree_patcher https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/dtree_patcher
     curl -L -o bin/irecovery https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/irecovery
@@ -950,6 +963,12 @@ elif [[ $dist == 3 ]]; then
         cp iBootpatch2 ../bin/iBootpatch3
         cd ..
         rm -rf "iBootpatch2"
+        git clone https://github.com/crystall1nedev/ipad6-ipados18 -b ssv-patch
+        cd ipad6-ipados18
+        make
+        cp iBootpatch2 ../bin/iBootpatch4
+        cd ..
+        rm -rf "ipad6-ipados18"
         # compile libdmg-apfs from source
         git clone https://github.com/LukeZGD/libdmg-apfs
         cd libdmg-apfs
@@ -1017,15 +1036,17 @@ elif [[ $dist == 4 ]]; then
     curl -L -o kerneldiff.c https://gist.githubusercontent.com/pwnerblu/46021f9d633d579bf9e950f66679e37c/raw/93fc81591cfb4b04b5fab13144f68d877a42769d/kerneldiff.c
     gcc kerneldiff.c -o bin/kerneldiff2
     rm -rf kerneldiff.c
-    curl -L -o pmupatcher.c https://gist.githubusercontent.com/pwnerblu/26db9c4dcdfa45b40df3fc5d4bd60d7b/raw/0967b447bf7cdbabc2c78c6da9f02a7951a7090b/pmuhax.c
-    gcc pmupatcher.c -o bin/pmupatcher
-    rm -rf pmupatcher.c
-    curl -L -o sandbox.c https://gist.githubusercontent.com/pwnerblu/e5f470b786f7da4a1d3abd45fa1da475/raw/bc5451dab2bac43b75a298ddad87240840236364/sandbox.c
-    gcc sandbox.c -o bin/sbxpatcher
-    rm -rf sandbox.c
-    curl -L -o mtpatcher.c https://gist.githubusercontent.com/pwnerblu/7d7e6553f6a9c6943fe128bef0e9f4fe/raw/36937c78761948bfa35c233534e89eb38541bdc6/touchfix.c
-    gcc mtpatcher.c -o bin/mtkextpatcher
-    rm -rf mtpatcher.c
+    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches
+    gcc ipadmini4-ipados16-patches/pmuhax.c -o bin/pmupatcher
+    gcc ipadmini4-ipados16-patches/sandboxpatcher.c -o bin/sbxpatcher
+    gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
+    gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
+    gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
+    gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
+    gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
+    cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
+    gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
+    rm -rf "ipadmini4-ipados16-patches"
     #
     curl -L -o bin/dtree_patcher https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/dtree_patcher
     curl -L -o bin/irecovery https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/irecovery
@@ -1113,6 +1134,12 @@ elif [[ $dist == 4 ]]; then
         cp iBootpatch2 ../bin/iBootpatch3
         cd ..
         rm -rf "iBootpatch2"
+        git clone https://github.com/crystall1nedev/ipad6-ipados18 -b ssv-patch
+        cd ipad6-ipados18
+        make
+        cp iBootpatch2 ../bin/iBootpatch4
+        cd ..
+        rm -rf "ipad6-ipados18"
         # compile libdmg-apfs from source
         git clone https://github.com/LukeZGD/libdmg-apfs
         cd libdmg-apfs
@@ -5020,12 +5047,512 @@ exit 0
 
 }
 
-ipados16_mini4_build_sshrd(){
+make_boot_files_ipados16_mini4(){
 
-sshrd_path="SSHRD/$IDENTIFIER"
-mkdir -p $sshrd_path
+im4m="$IDENTIFIER-im4m"
 IBSS_KEY=$(grep "ibss-15.8:" "$KEY_FILE" | cut -d':' -f2 | xargs)
 IBEC_KEY=$(grep "ibec-15.8:" "$KEY_FILE" | cut -d':' -f2 | xargs)
+bootdir="boot/$IDENTIFIER/$VERSION"
+mkdir -p $bootdir
+echo "$VERSION" > boot/$ECID.txt
+rm -rf "work"
+mkdir -p "work"
+ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-76437/E826C2CC-D34C-405F-B582-3F877988C052/iPad_64bit_TouchID_15.8_19H370_Restore.ipsw"
+sudo ./bin/pzb -g Firmware/dfu/$IBSS $ipsw_url
+sudo ./bin/pzb -g Firmware/dfu/$IBEC $ipsw_url
+sudo mv -v $IBSS work/
+sudo mv -v $IBEC work/
+./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
+./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patched
+./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch -b "wdt=-1 serial=3"
+./bin/iBootpatch4 -R -i work/iBEC.patch -o work/iBEC.patched
+./bin/img4 -i work/iBSS.patched -o $bootdir/iBSS.img4 -A -T ibss -M $im4m
+./bin/img4 -i work/iBEC.patched -o $bootdir/iBEC.img4 -A -T ibec -M $im4m
+rm -rf "work"
+echo "Boot Files are now created! You can use Just Boot option to boot iPadOS 16."
+
+}
+
+build_mini4_custom_restore(){
+
+mkdir -p work
+mkdir -p restorefiles/$IDENTIFIER/$VERSION
+restoredir="restorefiles/$IDENTIFIER/$VERSION"
+IBSS_KEY=$(grep "ibss-15.8:" "$KEY_FILE" | cut -d':' -f2 | xargs)
+IBEC_KEY=$(grep "ibec-15.8:" "$KEY_FILE" | cut -d':' -f2 | xargs)
+unzip "$IPSW_PATH" -d tmp2
+unzip "$IPSW_PATH_LATEST" -d tmp1
+unzip "$IPSW_PATH_DONOR" -d tmp3
+restore_ramdisk_dmg_15=$(find_dmg tmp1 smallest)
+restore_ramdisk_dmg=$(find_dmg tmp2 largest 103000000)
+cryptex_os_dmg=$(find_dmg tmp2 largest 2900000000)
+cryptex_app_dmg=$(find_dmg tmp2 smallest)
+rootfs_15_dmg=$(find_dmg tmp1 largest)
+rootfs_16_dmg=$(find_dmg tmp2 largest)
+rootfs_16_tv_dmg=$(find_dmg tmp3 largest)
+# Rootfs hax. Cryptex
+curl -L -o work/rootfs.dmg https://github.com/pwnerblu/extra-resources-ipad1/releases/download/1.0/template.dmg
+hdiutil resize -size 11500m work/rootfs.dmg
+hdiutil attach $cryptex_os_dmg -mountpoint cryptexOS
+hdiutil attach $cryptex_app_dmg -mountpoint cryptexApp
+hdiutil attach $rootfs_16_dmg -mountpoint rootfs16base
+hdiutil attach $rootfs_15_dmg -mountpoint rootfs15
+hdiutil attach $rootfs_16_tv_dmg -mountpoint rootfs16tv
+sudo hdiutil attach work/rootfs.dmg -mountpoint rootfs16
+sudo diskutil enableOwnership rootfs16
+sudo mount -urw rootfs16
+sudo rsync -a rootfs16base/ rootfs16
+hdiutil detach rootfs16base
+rm -rf $rootfs_16_dmg
+sudo rm -rf rootfs16/System/Cryptexes/OS
+sudo rm -rf rootfs16/System/Cryptexes/App
+sudo mkdir rootfs16/System/Cryptexes/OS
+sudo mkdir rootfs16/System/Cryptexes/App
+sudo rsync -av cryptexOS/ rootfs16/System/Cryptexes/OS
+sudo rsync -av cryptexApp/ rootfs16/System/Cryptexes/App
+sudo mv -v rootfs16/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Caches/com.apple.dyld
+# More hax. mini 4 specific files, remove dext.
+sudo find rootfs15 -iregex '.*j9[6-7].*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs15(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs15/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs16/${dirname}"; cp -anv "{}" "rootfs16/${dirname}/${filename}";' \;
+sudo rm -rf rootfs16/System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext
+sudo cp -av rootfs15/usr/share/firmware/wifi rootfs16/usr/share/firmware
+# GPU accel fix.
+sudo cp -av rootfs16tv/System/Library/Extensions/AGXMetalA8.bundle rootfs16/System/Library/Extensions
+sudo ./bin/agxextractor rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+sudo ./bin/ldid -S rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+sudo cp -av rootfs15/Library/Audio/Plug-Ins rootfs16/Library/Audio
+sudo cp -av rootfs15/System/Library/PrivateFrameworks/H6ISPServices.framework rootfs16/System/Library/PrivateFrameworks
+#if [[ $VERSION != 16.1* ]]; then
+#    # 16.2 and newer breaks locationd for some reason, bring over the tvOS locationd
+#    #echo "CoreLocation"
+#    #sudo rm -rf rootfs16/System/Library/DataClassMigrators/CoreLocationMigrator.migrator
+#    sudo cp -v rootfs16tv/usr/libexec/locationd rootfs16/usr/libexec
+#fi
+# Fix rotation
+echo "oscar"
+sudo cp -v rootfs15/usr/libexec/oscard rootfs16/usr/libexec/oscard
+./bin/oscardpatcher rootfs16/usr/libexec/oscard work/oscard.patch
+./bin/ldid -e rootfs16/usr/libexec/oscard > work/ents.plist
+./bin/ldid -Swork/ents.plist work/oscard.patch
+sudo cp -v work/oscard.patch rootfs16/usr/libexec/oscard
+sudo cp -v rootfs15/System/Library/LaunchDaemons/com.apple.oscard.plist rootfs16/System/Library/LaunchDaemons/com.apple.oscard.plist
+sudo cp -av rootfs15/usr/standalone/firmware/oscar rootfs16/usr/standalone/firmware
+sudo ./bin/oscarlaunchd rootfs16/System/Library/xpc/launchd.plist rootfs15/System/Library/xpc/launchd.plist
+sudo rm -rf rootfs16/System/Library/xpc/launchd.plist.sig
+sudo codesign -s - -f --timestamp=none --identifier com.apple.xpc.launchd-composed --digest-algorithm=sha1,sha256 --pagesize 4096 --detached rootfs16/System/Library/xpc/launchd.plist.sig rootfs16/System/Library/xpc/launchd.plist && sudo codesign --verify --strict --detached rootfs16/System/Library/xpc/launchd.plist.sig rootfs16/System/Library/xpc/launchd.plist && codesign -d --verbose=6 -r- --detached rootfs16/System/Library/xpc/launchd.plist.sig rootfs16/System/Library/xpc/launchd.plist
+# I guess rootfs Hax done.
+hdiutil detach rootfs16
+hdiutil detach rootfs15
+hdiutil detach rootfs16tv
+hdiutil detach cryptexOS
+hdiutil detach cryptexApp
+# Thought it was over? No. We have to patch kernels side now.
+./bin/img4 -i $restore_ramdisk_dmg -o work/ramdisk.raw
+./bin/apfs-tool work/ramdisk.raw extract usr/sbin/asr work/asr
+./bin/asr64_patcher work/asr work/asr_patched
+./bin/ldid -e work/asr > work/ents.plist
+./bin/ldid -Swork/ents.plist work/asr_patched
+./bin/apfs-tool work/ramdisk.raw rm usr/sbin/asr
+./bin/apfs-tool work/ramdisk.raw add work/asr_patched usr/sbin/asr
+./bin/apfs-tool work/ramdisk.raw chmod 755 usr/sbin/asr
+#
+./bin/apfs-tool work/ramdisk.raw extract usr/local/bin/restored_external work/restored_external
+./bin/restored_external64_patcher work/restored_external work/restored_patch
+./bin/ldid -e work/restored_external > work/ents.plist
+./bin/ldid -Swork/ents.plist work/restored_patch
+./bin/apfs-tool work/ramdisk.raw rm usr/local/bin/restored_external
+./bin/apfs-tool work/ramdisk.raw add work/restored_patch usr/local/bin/restored_external
+./bin/apfs-tool work/ramdisk.raw chmod 755 usr/local/bin/restored_external
+./bin/img4 -i work/ramdisk.raw -o $restore_ramdisk_dmg_15 -A -T rdsk
+./bin/img4 -i tmp2/kernelcache.release.ipad6f -o work/kernel-ipad5.raw
+rm -rf tmp2
+rm -rf $rootfs_16_tv_dmg
+rm -rf $rootfs_15_dmg
+./bin/img4 -i tmp3/kernelcache.release.j42d -o work/kernel.raw -e work/extra.bin
+./bin/img4 -i tmp1/$KERNEL -o work/kernel-ipad.raw
+./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw
+./bin/trmdisable work/kernel-fun.raw work/kernel-fun2.raw
+./bin/pmupatcher work/kernel-fun2.raw work/kernel.patch
+./bin/sbxpatcher work/kernel.patch
+./bin/mtkextpatcher work/kernel.patch work/kernel.patch2
+./bin/wlanhashfix work/kernel.patch2 work/kernel-ipad.raw work/kernel.patch3
+./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
+./bin/img4tool -c work/kernel.im4p -t krnl --compression complzss work/kernel.patch4
+./bin/img4 -i work/kernel.im4p -z -o work/kernel.final.compress
+cat work/kernel.final.compress work/extra.bin > work/kernel.final
+./bin/img4 -i work/kernel.final -o tmp1/$KERNEL -A -T krnl
+rm -rf tmp3
+hdiutil convert -format ULFO -o $rootfs_15_dmg work/rootfs.dmg
+asr imagescan --source $rootfs_15_dmg
+ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-76437/E826C2CC-D34C-405F-B582-3F877988C052/iPad_64bit_TouchID_15.8_19H370_Restore.ipsw"
+( cd work && ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url )
+( cd work && ../bin/pzb -g Firmware/dfu/$IBEC $ipsw_url )
+./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
+./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patch
+./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patch -b "rd=md0 debug=0x2014e wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1 serial=3"
+./bin/img4 -i work/iBSS.patch -o tmp1/Firmware/dfu/$IBSS -A -T ibss
+./bin/img4 -i work/iBEC.patch -o tmp1/Firmware/dfu/$IBEC -A -T ibec
+rm -rf work
+cd tmp1
+zip -0 -r ../$restoredir/custom.ipsw *
+cd ..
+rm -rf tmp1
+
+}
+
+ipados16_mini4_restore_special(){
+
+if [[ -z "$IPSW_PATH" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH"
+    exit 1
+fi
+if [[ -z "$IPSW_PATH_LATEST" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH_LATEST" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH_LATEST"
+    exit 1
+fi
+if [[ -z "$IPSW_PATH_DONOR" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH_DONOR" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH_DONOR"
+    exit 1
+fi
+
+
+echo "Here is the following known issues:"
+echo "1. Touch ID does not work"
+echo "2. App Store, AirDrop, certain services are broken."
+echo "3. Potentially other issues. Jailbreaking will not work either"
+echo "4. Camera is not fully working, Rotation is not working"
+read -p "Press enter to continue"
+dfu_helper
+pwn_device
+det_rsep_flag
+restoredir="restorefiles/$IDENTIFIER/$VERSION"
+if [[ ! -f "$restoredir/custom.ipsw" ]] && [[ ! -f "$restoredir/ramdisk.im4p" ]] && [[ ! -f "$restoredir/kernel.im4p" ]]; then
+    echo "Restore files does not exist, making new ones"
+    build_mini4_custom_restore
+else
+    echo "Restore files already exist"
+    read -p "Would you like to make new ones? (y/n): " restorefiles_remake
+    if [[ $restorefiles_remake == Y || $restorefiles_remake == y ]]; then
+        rm -rf "$restoredir"
+        build_mini4_custom_restore
+    fi
+fi
+#
+unzip -j $restoredir/custom.ipsw Firmware/dfu/$IBSS -d work
+unzip -j $restoredir/custom.ipsw Firmware/dfu/$IBEC -d work
+ECID=$(./bin/irecovery -q 2>/dev/null | grep "^ECID:" | cut -d ':' -f2 | xargs) || true
+rm -rf "shsh"
+mkdir -p shsh
+sudo ./bin/tsschecker -d $IDENTIFIER -s -e $ECID -i $LATEST_VERSION --save-path shsh -b 
+# Find the .shsh2 file in the shsh directory
+SHSH_PATH=$(find shsh -type f -name "*.shsh2" | head -n 1)
+if [[ -z "$SHSH_PATH" ]]; then
+    echo "No SHSH file found in the shsh folder. Aborting"
+    exit 1
+fi
+im4m="work/im4m"
+./bin/img4tool -e -s $SHSH_PATH -m work/im4m
+./bin/img4 -i work/$IBSS -o work/iBSS.img4 -M $im4m -T ibss
+./bin/img4 -i work/$IBEC -o work/iBEC.img4 -M $im4m -T ibec
+./bin/irecovery -f work/iBSS.img4
+sleep 5
+./bin/irecovery -f work/iBEC.img4
+sleep 9
+echo "Checking if device is in Recovery mode"
+MODE=$(./bin/irecovery -q 2>/dev/null | grep "^MODE:" | cut -d ':' -f2 | xargs) || true
+if [[ $MODE == Recovery ]]; then
+    echo "Device has been detected in Recovery mode."
+else
+    echo "Device not detected in Recovery. Exiting"
+    exit 1
+fi
+download_tvos13_sep
+APNONCE=$(./bin/irecovery -q 2>/dev/null | grep "^NONC:" | cut -d ':' -f2 | xargs)
+rm -rf "shsh"
+mkdir -p shsh
+sudo ./bin/tsschecker -d $IDENTIFIER -s -e $ECID -i $LATEST_VERSION --save-path shsh --apnonce $APNONCE -b
+# Find the .shsh2 file in the shsh directory
+SHSH_PATH=$(find shsh -type f -name "*.shsh2" | head -n 1)
+if [[ -z "$SHSH_PATH" ]]; then
+    echo "No SHSH file found in the shsh folder. Aborting"
+    exit 1
+fi
+./bin/img4tool -s "$SHSH_PATH" -e -m "$IDENTIFIER-im4m"
+while true; do
+    set +e
+    sudo FUTURERESTORE_I_SOLEMNLY_SWEAR_THAT_I_AM_UP_TO_NO_GOOD=1 \
+        ./futurerestore/futurerestore -t $SHSH_PATH \
+        --sep $sep_path --sep-manifest $manifest_path \
+        --custom-latest $LATEST_VERSION \
+        $updatebb_flag $rsep_flag $restoredir/custom.ipsw
+    EXIT_CODE=$?
+    set -e
+    if [[ $EXIT_CODE -eq 139 ]]; then
+        echo "futurerestore segfaulted (exit 139), retrying..."
+        sleep 2
+    else
+        break
+    fi
+done
+if [[ $EXIT_CODE -eq 0 ]]; then
+    echo "Restore has completed! Read above if there are any errors"
+    sleep 2
+    make_boot_files_ipados16_mini4
+    exit 0
+else
+    echo "futurerestore failed with exit code $EXIT_CODE"
+    exit 1
+fi
+
+}
+
+create_custom_ios13_ipsw(){
+
+mkdir -p work
+mkdir -p restorefiles/$IDENTIFIER/$VERSION
+restoredir="restorefiles/$IDENTIFIER/$VERSION"
+unzip "$IPSW_PATH" -d tmp2
+unzip "$IPSW_PATH_LATEST" -d tmp1
+unzip "$IPSW_PATH_DONOR" -d tmp3
+restore_ramdisk_dmg=$(find_dmg tmp2 smallest)
+rootfs_12_dmg=$(find_dmg tmp1 largest)
+rootfs_13_dmg=$(find_dmg tmp2 largest)
+rootfs_13_ipad_dmg=$(find_dmg tmp3 largest)
+rootfs_13_dmg_name=${rootfs_13_dmg##*/}
+rootfs_12_dmg_name=${rootfs_12_dmg##*/}
+if [[ $VERSION == 13.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/091-99496/DCDE77CC-D986-11E9-AC76-A120DCDBD6A3/iPhone_4.7_13.1_17A844_Restore.ipsw"
+elif [[ $VERSION == 13.1.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-18421/E8F8D60E-DED8-11E9-A685-B200DC34986D/iPhone_4.7_13.1.1_17A854_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.1.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-22597/37272F4C-E18B-11E9-9F72-B96496A9EC6E/iPhone_4.7_13.1.2_17A860_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.1.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-30582/2A093596-EB7A-11E9-9505-C810329334FA/iPhone_4.7_13.1.3_17A878_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/041-81237/FC3D299A-F4E5-11E9-8B5E-B8C134390AC5/iPhone_4.7_13.2_17B84_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.2.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-44764/8C70B8EE-FEB7-11E9-A907-8BA5C8948948/iPhone_4.7_13.2.2_17B102_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.2.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-49226/779BBAEC-0699-11EA-90BD-E7814E39EDC0/iPhone_4.7_13.2.3_17B111_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.1.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2019FallFCS/fullrestores/061-61296/1EFCEDB4-179E-11EA-B3B3-D73E73E9483A/iPhone_4.7_13.3_17C54_Restore.ipsw"
+elif [[ $VERSION == 13.3.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/061-40755/14CBA7B2-A991-4576-A35D-DC6FD20AD078/iPhone_4.7_13.3.1_17D50_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.3.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.4 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/041-42891/8A1E8275-50BE-4BE4-B6F0-B66E3B2DD32A/iPhone_4.7_13.4_17E255_Restore.ipsw"
+elif [[ $VERSION == 13.4.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/061-91200/C441212E-ED23-4C29-8154-7CA399789F04/iPhone_4.7_13.4.1_17E262_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.5 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-72111/8BEB34D4-5B1E-4965-A6F2-D379C0F06807/iPhone_4.7_13.5_17F75_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.5.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SpringFCS/fullrestores/001-09206/5B63483A-A082-11EA-884D-8CEDF1CFE6E8/iPhone_4.7_13.5.1_17F80_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.6 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerSeed/fullrestores/061-93030/3DCE8FA6-CA00-4B08-958D-5F60944CB8AE/iPhone_4.7_13.6_17G68_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.6.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-29260/77973A75-1135-447E-A73C-87DE328279C2/iPhone_4.7_13.6.1_17G80_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 13.7 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-42024/73041E63-F21C-4688-8BF2-3F8FD1C4A34E/iPhone_4.7_13.7_17H35_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.13.4.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.0 && $BUILD == 18A5319i ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020SummerSeed/fullrestores/001-24195/0BBDF968-D415-4F92-B58B-E604A9FAACE6/iPhone_4.7_14.0_18A5319i_Restore.ipsw"
+fi
+( cd work && sudo ../bin/pzb -g kernelcache.release.n71 $url_13kdonor )
+# DeviceTree
+if [[ $VERSION == 13.1* || $VERSION == 13.2* || $VERSION == 13.3* ]]; then
+    ./bin/img4 -i hax/DeviceTree.$BOARDID.$VERSION.im4p -o work/DeviceTree.raw
+    perl -pi -e 's/content-protect/content-protecV/g' work/DeviceTree.raw # disable data volume encryption temporarily as we are using iOS 12 SEP
+    ./bin/img4 -i work/DeviceTree.raw -o tmp1/Firmware/all_flash/$DEVICETREE -A -T dtre
+else
+    cp -v hax/DeviceTree.$BOARDID.$VERSION.im4p tmp1/Firmware/all_flash/$DEVICETREE
+fi
+#
+./bin/apfs-dmg extract $rootfs_13_dmg work/rootfs13.dmg
+if [[ $VERSION == 14.* ]]; then
+    grow_to="6600000000"
+    #cp -v tmp2/Firmware/$rootfs_13_dmg_name.trustcache tmp1/Firmware/$rootfs_12_dmg_name.trustcache
+else
+    grow_to="6400000000"
+fi
+./bin/apfs-tool work/rootfs13.dmg grow $grow_to
+hdiutil attach $rootfs_12_dmg -mountpoint rootfs12
+hdiutil attach work/rootfs13.dmg -mountpoint rootfs13
+hdiutil attach $rootfs_13_ipad_dmg -mountpoint rootfs13ipad
+# Copy touch 6 specific files. Also work on trustcache fix.
+find rootfs12 -iregex '.*n102.*' -type f > work/list.txt
+find rootfs12/System/Library/Extensions/AGXMetalA8.bundle > work/list2.txt
+find rootfs12/usr/share/firmware/wifi > work/list3.txt
+find rootfs12 -iregex '.*n102.*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs12(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs12/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs13/${dirname}"; cp -anv "{}" "rootfs13/${dirname}/${filename}";' \;
+cp -av rootfs12/usr/share/firmware/wifi rootfs13/usr/share/firmware
+if [[ $VERSION == 14.* ]]; then
+    # PlatformConfig stuff.
+    cp -v rootfs13/usr/share/firmware/wifi/baccus-2-PlatformConfig.plist rootfs13/usr/share/firmware/wifi/bacchus-PlatformConfig.plist
+    addition="-14"
+else
+    addition=""
+fi
+# bluetoothd fixup
+cp -v rootfs12/usr/sbin/BlueTool rootfs13/usr/sbin
+./bin/bluetoothdpatcher$addition rootfs13/usr/sbin/bluetoothd work/bluetoothd.patch
+./bin/ldid -e rootfs13/usr/sbin/bluetoothd > work/ents.plist
+./bin/ldid -Swork/ents.plist work/bluetoothd.patch
+cp -v work/bluetoothd.patch rootfs13/usr/sbin/bluetoothd
+chmod 755 rootfs13/usr/sbin/bluetoothd
+# Partial camera fix. Fixes flashlight fully
+cp -av rootfs13ipad/System/Library/PrivateFrameworks/H6ISPServices.framework rootfs13/System/Library/PrivateFrameworks
+# Proper graphics acceleration fixup
+cp -av rootfs13ipad/System/Library/Extensions/AGXMetalA8.bundle rootfs13/System/Library/Extensions
+cp -v rootfs13ipad/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64 rootfs13/System/Library/Caches/com.apple.dyld
+# trustcache (doesnt work 100% yet)
+#./bin/img4 -i tmp2/Firmware/$rootfs_13_dmg_name.trustcache -o work/trustcache.raw
+#./bin/trustcache append work/trustcache.raw $(cat work/list.txt)
+#./bin/trustcache append work/trustcache.raw $(cat work/list2.txt)
+#./bin/trustcache append work/trustcache.raw $(cat work/list3.txt)
+#./bin/trustcache append work/trustcache.raw rootfs12/usr/sbin/BlueTool
+#./bin/trustcache append work/trustcache.raw rootfs13/usr/sbin/bluetoothd
+#./bin/trustcache append work/trustcache.raw rootfs13/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
+#./bin/img4 -i work/trustcache.raw -o tmp1/Firmware/$rootfs_12_dmg_name.trustcache -A -T trst
+# Patch kernels!
+./bin/img4 -i tmp3/kernelcache.release.ipad5 -o work/kernel.raw
+./bin/img4 -i work/kernelcache.release.n71 -o work/kernel-6s.raw
+./bin/kextport$addition work/kernel.raw work/kernel-6s.raw work/kernel-chestnut.raw
+./bin/pmuipodhax$addition work/kernel-chestnut.raw work/kernel.patch
+./bin/mthaxipod$addition work/kernel.patch work/kernel.patch2
+./bin/wifihax$addition work/kernel.patch2 work/kernel.patch3 rootfs12/usr/share/firmware/wifi
+./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
+./bin/kerneldiff2 work/kernel.raw work/kernel.patch4 work/kernel.diff
+#./bin/kerneldiff2 work/kernel.raw work/kernel.patch3 work/kernel-boot.diff
+./bin/img4 -i tmp3/kernelcache.release.ipad5 -o tmp1/$KERNEL -T krnl -P work/kernel.diff
+./bin/img4 -i tmp3/kernelcache.release.ipad5 -o $restoredir/kernel.im4p -T rkrn -P work/kernel.diff
+# Done!
+hdiutil detach rootfs12
+hdiutil detach rootfs13
+hdiutil detach rootfs13ipad
+rm -rf "tmp3"
+rm -rf $rootfs_13_dmg
+./bin/apfs-dmg build work/rootfs13.dmg $rootfs_12_dmg
+asr imagescan --source $rootfs_12_dmg
+cd tmp1
+zip -0 -r ../custom.ipsw *
+cd ..
+rm -rf "tmp1"
+mv -v custom.ipsw $restoredir/custom.ipsw
+# rdsk prep
+./bin/img4 -i $restore_ramdisk_dmg -o work/ramdisk.raw
+./bin/hfsplus work/ramdisk.raw extract usr/sbin/asr work/asr
+./bin/asr64_patcher work/asr work/asr_patched
+./bin/ldid -e work/asr > work/ents.plist
+./bin/ldid -Swork/ents.plist work/asr_patched
+./bin/hfsplus work/ramdisk.raw rm usr/sbin/asr 
+./bin/hfsplus work/ramdisk.raw add work/asr_patched usr/sbin/asr
+./bin/hfsplus work/ramdisk.raw chmod 100755 usr/sbin/asr
+if [[ $VERSION == 14.* ]]; then 
+    ./bin/hfsplus work/ramdisk.raw extract usr/local/bin/restored_external work/restored_external
+    ./bin/skipssv work/restored_external work/restored_patch
+    ./bin/ldid -e work/restored_external > work/ents.plist
+    ./bin/ldid -Swork/ents.plist work/restored_patch
+    ./bin/hfsplus work/ramdisk.raw rm usr/local/bin/restored_external
+    ./bin/hfsplus work/ramdisk.raw add work/restored_patch usr/local/bin/restored_external
+    ./bin/hfsplus work/ramdisk.raw chmod 100755 usr/local/bin/restored_external
+fi
+# pack rdsk into im4p
+./bin/img4 -i work/ramdisk.raw -o $restoredir/ramdisk.im4p -A -T rdsk
+# Wrap up
+rm -rf "tmp2"
+rm -rf "work"
+
+}
+
+install_ios13(){
+
+if [[ -z "$IPSW_PATH" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH"
+    exit 1
+fi
+if [[ -z "$IPSW_PATH_LATEST" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH_LATEST" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH_LATEST"
+    exit 1
+fi
+if [[ -z "$IPSW_PATH_DONOR" ]]; then
+    echo "No IPSW selected. Aborting."
+    exit 1
+fi
+if [[ ! -f "$IPSW_PATH_DONOR" ]]; then
+    echo "IPSW does not exist: $IPSW_PATH_DONOR"
+    exit 1
+fi
+
+echo "What does not work:"
+echo "1. Rotation"
+echo "2. Some other issues that may not be mentioned"
+echo "3. Jailbreaking"
+if [[ $VERSION == 14.* ]]; then
+    echo "4. Camera"
+fi
+echo "What works:"
+echo "1. Native device activation via Apple's Servers"
+if [[ $VERSION == 14.* ]]; then
+    echo "2. Flashlight"
+else
+    echo "2. Flashlight, and partial camera functionality (rear camera capturing is broken, front capturing 100% works)"
+fi
+echo "3. Wi-Fi"
+echo "4. Audio"
+echo "5. Bluetooth (partially, but not confirmed to 100% work)"
+echo "6. Wallpaper, battery charge level status, maybe other things"
+echo "7. SEP functionality (not all of SEP is confirmed yet though)"
+read -p "Press enter to continue"
+
+restoredir="restorefiles/$IDENTIFIER/$VERSION"
+
+if [[ ! -f "$restoredir/custom.ipsw" ]] && [[ ! -f "$restoredir/ramdisk.im4p" ]] && [[ ! -f "$restoredir/kernel.im4p" ]]; then
+    echo "Restore files does not exist, making new ones"
+    create_custom_ios13_ipsw
+else
+    echo "Restore files already exist"
+    read -p "Would you like to make new ones? (y/n): " restorefiles_remake
+    if [[ $restorefiles_remake == Y || $restorefiles_remake == y ]]; then
+        rm -rf "$restoredir"
+        create_custom_ios13_ipsw
+    fi
+fi
+
+dfu_helper
+pwn_device
 echo "Fetching shsh blobs for iOS $LATEST_VERSION"
 rm -rf "shsh"
 mkdir -p shsh
@@ -5040,211 +5567,85 @@ if [[ -z "$SHSH_PATH" ]]; then
     echo "No SHSH file found in the shsh folder. Aborting"
     exit 1
 fi
-./bin/img4tool -s "$SHSH_PATH" -e -m "$IDENTIFIER-im4m"
-im4m="$IDENTIFIER-im4m"
-rm -rf "work"
-mkdir -p "work"
-curl -L -o work/ssh.tar.gz https://github.com/verygenericname/sshtars/raw/refs/heads/main/ssh.tar.gz
-gzip -d work/ssh.tar.gz
-ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-76437/E826C2CC-D34C-405F-B582-3F877988C052/iPad_64bit_TouchID_15.8_19H370_Restore.ipsw"
-tvos_url="https://updates.cdn-apple.com/2022SummerSeed/fullrestores/012-30801/8496544E-3794-4361-AF13-F874BF7378AC/AppleTV5,3_16.0_20J5319h_Restore.ipsw"
-ramurl16="https://updates.cdn-apple.com/2022SummerSeed/fullrestores/012-26209/175A6A7C-6E52-438A-8326-FC9DFEBB4E20/iPad_64bit_TouchID_ASTC_16.0_20A5303i_Restore.ipsw"
-sudo ./bin/pzb -g Firmware/dfu/$IBSS $ipsw_url
-sudo ./bin/pzb -g Firmware/dfu/$IBEC $ipsw_url
-sudo mv -v $IBSS work/
-sudo mv -v $IBEC work/
-./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
-./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
-./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patched
-./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patched -b "rd=md0 debug=0x2014e -v wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1"
-./bin/img4 -i work/iBSS.patched -o $sshrd_path/iBSS.img4 -A -T ibss -M $im4m
-./bin/img4 -i work/iBEC.patched -o $sshrd_path/iBEC.img4 -A -T ibec -M $im4m
-( cd work && sudo ../bin/pzb -g 078-13951-089.dmg $ramurl16 )
-( cd work && sudo ../bin/pzb -g Firmware/078-13951-089.dmg.trustcache $ramurl16 )
-( cd work && sudo ../bin/pzb -g Firmware/all_flash/$DEVICETREE $ipsw_url )
-( cd work && sudo ../bin/pzb -g kernelcache.release.j42d $tvos_url )
-./bin/img4 -i work/078-13951-089.dmg -o work/ramdisk.raw
-./bin/hfsplus work/ramdisk.raw grow 210000000
-./bin/hfsplus work/ramdisk.raw untar work/ssh.tar
-./bin/img4 -i work/ramdisk.raw -o $sshrd_path/ramdisk.img4 -M $im4m -A -T rdsk
-./bin/img4 -i work/078-13951-089.dmg.trustcache -o $sshrd_path/trustcache.img4 -M $im4m -T rtsc
-./bin/img4 -i work/$DEVICETREE -o $sshrd_path/DeviceTree.img4 -T rdtr -M $im4m
-# kernelcache prep, then done!
-./bin/img4 -i work/kernelcache.release.j42d -o work/kernel.raw
-./bin/pmupatcher work/kernel.raw work/kernel.patch
-./bin/KPlooshFinder work/kernel.patch work/kernel.patch2
-./bin/kerneldiff work/kernel.raw work/kernel.patch2 work/kernel.diff
-./bin/img4 -i work/kernelcache.release.j42d -o $sshrd_path/kernel.img4 -M $im4m -T rkrn -P work/kernel.diff
-rm -rf "work"
+
+det_rsep_flag
+prepatch_ibssibec_fr
+if [[ $VERSION == 13.1* || $VERSION == 13.2* || $VERSION == 13.3* ]]; then
+    sepflag="--latest-sep"
+else
+    download_tvos13_sep
+    sepflag="--sep $sep_path --sep-manifest $manifest_path"
+fi
+while true; do
+    set +e
+    sudo FUTURERESTORE_I_SOLEMNLY_SWEAR_THAT_I_AM_UP_TO_NO_GOOD=1 \
+        ./futurerestore/futurerestore -t $SHSH_PATH --use-pwndfu --skip-blob --rdsk $restoredir/ramdisk.im4p \
+        --custom-latest $LATEST_VERSION \
+        --rkrn $restoredir/kernel.im4p $sepflag \
+        $updatebb_flag $rsep_flag $restoredir/custom.ipsw
+    EXIT_CODE=$?
+    set -e
+    if [[ $EXIT_CODE -eq 139 ]]; then
+        echo "futurerestore segfaulted (exit 139), retrying..."
+        sleep 2
+    else
+        break
+    fi
+done
+sleep 2
+prepare_boot_files
 
 }
 
-make_boot_files_ipados16_mini4(){
+opts_menu_ipodtouch6_ios13(){
 
-disk="rd=disk1s6"
-#disk="rd=disk1s7"
-im4m="$IDENTIFIER-im4m"
-IBSS_KEY=$(grep "ibss-15.8:" "$KEY_FILE" | cut -d':' -f2 | xargs)
-IBEC_KEY=$(grep "ibec-15.8:" "$KEY_FILE" | cut -d':' -f2 | xargs)
-bootdir="boot/$IDENTIFIER/$VERSION"
-mkdir -p $bootdir
-rm -rf "work"
-mkdir -p "work"
-ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-76437/E826C2CC-D34C-405F-B582-3F877988C052/iPad_64bit_TouchID_15.8_19H370_Restore.ipsw"
-sudo ./bin/pzb -g Firmware/dfu/$IBSS $ipsw_url
-sudo ./bin/pzb -g Firmware/dfu/$IBEC $ipsw_url
-sudo mv -v $IBSS work/
-sudo mv -v $IBEC work/
-./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
-./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
-./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patched
-./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patched -b "-v wdt=-1 $disk" -l
-./bin/img4 -i work/iBSS.patched -o $bootdir/iBSS.img4 -A -T ibss -M $im4m
-./bin/img4 -i work/iBEC.patched -o $bootdir/iBEC.img4 -A -T ibec -M $im4m
-rm -rf "work"
-echo "Boot Files are now created! You can use Just Boot option to boot iPadOS 16. iPadOS 15 will no longer boot by default"
-
-}
-
-ipados16_mini4_restore_special(){
-
-if [[ $MODE != Normal ]]; then
-    echo "Device MUST be in Normal Mode before starting!"
-    exit 1
+if [[ $dist != 3 && $dist != 4 ]]; then
+    echo "Hax requires macOS!"
+    sleep 5
+    restore_utils
+    return
 fi
-if [[ $DEVICE_VERSION == 15.8* ]]; then
-    echo ""
-else
-    echo "The iPad must already be running iPadOS 15.8.x."
-    echo "Please update the device to iPadOS $LATEST_VERSION"
-    exit 1
+clear
+echo "$INFO_TEXT"
+echo ""
+echo "iPod touch 6 iOS 13 is a tethered upgrade."
+echo "This will WIPE YOUR DEVICE and do a fresh iOS 13 install"
+echo "If you are looking to boot the device only, use Just Boot option."
+echo "After installing iOS 13, you must do a clean restore to head back to iOS 12 if you want to use iOS 12 again."
+echo ""
+echo "Options:"
+echo ""
+echo "1. Select Target IPSW (iPod touch 7, 13.x/14.0 beta 2)"
+echo "2. Select Base IPSW (iPod touch 6, $LATEST_VERSION)"
+echo "3. Select Donor IPSW (iPad mini 4, 13.x/14.0 beta 2)"
+echo "4. Install iOS 13 / 14.0 beta 2"
+echo "5. Back"
+read -p "Please input an option (1-4): " touch6_opts_select
+if [[ $touch6_opts_select == 1 ]]; then
+    ipsw_selector target
+    if [[ $VERSION == 14.0 && $BUILD == 18A5319i ]]; then
+        echo "iOS 14.0b2 experimental support"
+    elif [[ $VERSION != 13.* ]]; then
+        echo "Only iOS 13 or 14.0 beta 2 IPSW is allowed!"
+        exit 1
+    fi
+    opts_menu_ipodtouch6_ios13
+elif [[ $touch6_opts_select == 2 ]]; then
+    ipsw_selector base
+    opts_menu_ipodtouch6_ios13
+elif [[ $touch6_opts_select == 3 ]]; then
+    ipsw_selector donor
+    if [[ $VERSION_DONOR != $VERSION ]]; then
+        echo "Donor version must match your target version!"
+        exit 1
+    fi
+    opts_menu_ipodtouch6_ios13
+elif [[ $touch6_opts_select == 4 ]]; then
+    install_ios13
+elif [[ $touch6_opts_select == 5 ]]; then
+    reset_restore_vars
+    restore_utils
 fi
-
-if [[ -z "$IPSW_PATH" ]]; then
-    echo "No IPSW selected. Aborting."
-    exit 1
-fi
-if [[ ! -f "$IPSW_PATH" ]]; then
-    echo "IPSW does not exist: $IPSW_PATH"
-    exit 1
-fi
-
-echo "Here is the following known issues:"
-echo "1. Wi-Fi does not work"
-echo "2. Respring may happen constantly"
-echo "3. Graphics acceleration does NOT work"
-echo "4. Most wallpapers may not work"
-echo "5. Touch ID will NOT work"
-echo "6. Potentially other issues"
-read -p "Press enter to continue"
-dfu_helper
-pwn_device
-sshrd_path="SSHRD/$IDENTIFIER"
-if [[ ! -d $sshrd_path ]] || [[ ! -f $sshrd_path/iBSS.img4 ]] || [[ ! -f $sshrd_path/iBEC.img4 ]] || [[ ! -f $sshrd_path/ramdisk.img4 ]] || [[ ! -f $sshrd_path/trustcache.img4 ]] || [[ ! -f $sshrd_path/DeviceTree.img4 ]] || [[ ! -f $sshrd_path/kernel.img4 ]]; then
-    ipados16_mini4_build_sshrd
-else
-    echo ""
-fi
-echo "Booting SSHRD"
-./bin/irecovery -f $sshrd_path/iBSS.img4
-sleep 5
-./bin/irecovery -f $sshrd_path/iBEC.img4
-sleep 5
-./bin/irecovery -f $sshrd_path/DeviceTree.img4
-./bin/irecovery -c devicetree
-./bin/irecovery -f $sshrd_path/ramdisk.img4
-./bin/irecovery -c ramdisk
-./bin/irecovery -f $sshrd_path/trustcache.img4
-./bin/irecovery -c firmware
-./bin/irecovery -f $sshrd_path/kernel.img4
-./bin/irecovery -c bootx
-echo "SSHRD should now be booting!"
-sleep 15
-./bin/iproxy 2222 22 &>/dev/null &
-rm -rf "work"
-mkdir -p "work"
-unzip $IPSW_PATH -d tmp1
-cryptex_os=$(find_dmg tmp1 largest 3000000000)
-cryptex_app=$(find_dmg tmp1 smallest)
-fs_dmg=$(find_dmg tmp1 largest)
-if [[ $IDENTIFIER == iPad5,1 ]]; then
-    root_16="/dev/disk1s6"
-    preboot="/dev/disk1s4"
-elif [[ $IDENTIFIER == iPad5,2 ]]; then
-    root_16="/dev/disk1s7"
-    preboot="/dev/disk1s5"
-fi
-echo "Mounting iPadOS 15 root filesystem"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs /dev/disk1s1 /mnt1 || true"
-echo "Mounting preboot"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs $preboot /mnt6 || true"
-active=$(./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "cat /mnt6/active || true")
-echo "Creating new volume for iPadOS 16"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/apfs_deletefs $root_16 || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/newfs_apfs -A -D -o role=r -v Xystem /dev/disk0s1 || true"
-echo "Mounting iPadOS 16 volume"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs $root_16 /mnt8 || true"
-echo "Sending iPadOS 16 FS to device (may take a bit)"
-./bin/sshpass -p "alpine" scp -P2222 $fs_dmg root@localhost:/mnt8/fs.dmg
-echo "Mounting iPadOS 16 FS dmg"
-mount="$(./bin/sshpass -p 'alpine' ssh -o StrictHostKeyChecking=no -p2222 root@localhost '/usr/sbin/hdik /mnt8/fs.dmg' | tail -n 1 | cut -d ' ' -f 1)"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs -o ro $mount /mnt2 || true"
-echo "Copying iPadOS 16 files to volume (may take a while)"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "cp -a /mnt2/* /mnt8 || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/fs.dmg || true"
-echo "Sending iPadOS 16 cryptexes to device (may take a bit)"
-./bin/sshpass -p "alpine" scp -P2222 $cryptex_os root@localhost:/mnt8/os.dmg
-./bin/sshpass -p "alpine" scp -P2222 $cryptex_app root@localhost:/mnt8/app.dmg
-echo "Mounting iPadOS 16 cryptex dmgs"
-mount_os="$(./bin/sshpass -p 'alpine' ssh -o StrictHostKeyChecking=no -p2222 root@localhost '/usr/sbin/hdik /mnt8/os.dmg' | tail -n 1 | cut -d ' ' -f 1)"
-mount_app="$(./bin/sshpass -p 'alpine' ssh -o StrictHostKeyChecking=no -p2222 root@localhost '/usr/sbin/hdik /mnt8/app.dmg' | tail -n 1 | cut -d ' ' -f 1)"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs -o ro $mount_os /mnt3 || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs -o ro /dev/disk10s1 /mnt4 || true"
-echo "Copying iPadOS 16 cryptex contents to cryptex dirs (may take a while)"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/System/Cryptexes/OS || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/System/Cryptexes/App || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mkdir -p /mnt8/System/Cryptexes/OS || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mkdir -p /mnt8/System/Cryptexes/App || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "cp -a /mnt3/* /mnt8/System/Cryptexes/OS || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "cp -a /mnt4/* /mnt8/System/Cryptexes/App || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/os.dmg || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/app.dmg || true"
-echo "Moving dyld contents, adding mini 4 components, etc"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mv /mnt8/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld /mnt8/System/Library/Caches/com.apple.dyld || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "find /mnt1 -iregex '.*j9[6-7].*' -type f -exec /bin/sh -c 'path=\"\$1\"; dest=\"/mnt8\${path#/mnt1}\"; dir=\"\${dest%/*}\"; /bin/mkdir -p \"\$dir\"; /bin/cp -anv \"\$path\" \"\$dest\";' sh {} \; || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mv /mnt8/usr/share/firmware/wifi{,.bak} || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "cp -av /mnt1/usr/share/firmware/wifi /mnt8/usr/share/firmware || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mv /mnt8/Library/Audio/Plug-Ins{,.bak} || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "cp -a /mnt1/Library/Audio/Plug-Ins /mnt8/Library/Audio || true"
-echo "Attempting to make first boot quicker"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mv -v /mnt8/private/var/staged_system_apps/* /mnt8/Applications || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/System/Library/DataClassMigrators/CoreLocationMigrator.migrator/ || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/System/Library/DataClassMigrators/PassbookDataMigrator.migrator/ || true"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "rm -rf /mnt8/System/Library/DataClassMigrators/SystemAppMigrator.migrator/ || true"
-im4m="$IDENTIFIER-im4m"
-echo "Preparing kernelcaches"
-./bin/sshpass -p "alpine" scp -P2222 root@localhost:/mnt6/$active/System/Library/Caches/com.apple.kernelcaches/kernelcache work/kernelcache
-./bin/img4tool -e work/kernelcache -m $im4m
-tvos_url="https://updates.cdn-apple.com/2022SummerSeed/fullrestores/012-30801/8496544E-3794-4361-AF13-F874BF7378AC/AppleTV5,3_16.0_20J5319h_Restore.ipsw"
-( cd work && sudo ../bin/pzb -g kernelcache.release.j42d $tvos_url )
-# patch kernel so touch stuff works
-./bin/img4 -i work/kernelcache.release.j42d -o work/kernel.raw
-./bin/pmupatcher work/kernel.raw work/kernel.patch # patch PMU kext so PMU works with stock mini 4 DT, init touchscreen hardware
-./bin/mtkextpatcher work/kernel.patch work/kernel.patch2 # add J96 stuff to personality. fixing multitouch kernel driver
-./bin/sbxpatcher work/kernel.patch2 # patch Sandbox mac_policy_ops to not enforce sandbox.
-./bin/KPlooshFinder work/kernel.patch2 work/kernel.patch3
-./bin/kerneldiff2 work/kernel.raw work/kernel.patch3 work/kernel.diff
-./bin/img4 -i work/kernelcache.release.j42d -o work/kernelcache16 -M $im4m -T krnl -P work/kernel.diff
-echo "Backing up existing kernelcache"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "mv -v /mnt6/$active/System/Library/Caches/com.apple.kernelcaches/kernelcache{,.bak} || true"
-echo "Uploading patched tvOS 16 kernelcache"
-./bin/sshpass -p "alpine" scp -P2222 work/kernelcache16 root@localhost:/mnt6/$active/System/Library/Caches/com.apple.kernelcaches/kernelcache
-echo "Rebooting device. Device will enter recovery mode"
-./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/reboot || true" || true
-sleep 5
-rm -rf "tmp1"
-rm -rf "work"
-make_boot_files_ipados16_mini4
 
 }
 
@@ -5590,26 +5991,41 @@ echo ""
 echo "iPad mini 4 iPadOS 16 is a tethered upgrade and has many broken device features."
 echo "Not recommended to do unless you know what you are doing! Not for end-users!"
 echo "If you are just looking to boot the device, use the Just Boot option instead."
-echo "Device also MUST be on iPadOS 15.8.x already!"
-echo "After installing iPadOS 16, you may need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
+echo "After installing iPadOS 16, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
 echo ""
 echo "Options:"
 echo ""
-echo "1. Select Target IPSW (16.0 beta 2)"
-echo "2. Install iPadOS 16"
-echo "3. Back"
-read -p "Please input an option (1-3): " mini4_opts_16
+echo "1. Select Target IPSW (iPad 5 16.x)"
+echo "2. Select Base IPSW (iPad mini 4 $LATEST_VERSION)"
+echo "3. Select Donor IPSW (Apple TV 4 16.x)"
+echo "4. Install iPadOS 16"
+echo "5. Back"
+read -p "Please input an option (1-4): " mini4_opts_16
 if [[ $mini4_opts_16 == 1 ]]; then
     override_because_mini4_16="1" # set this to 1.
     ipsw_selector target
-    if [[ $BUILD != 20A5303i ]]; then
-        echo "Only iPadOS 16.0 beta 2 is supported."
+    if [[ $VERSION != 16.* ]]; then
+        echo "iPadOS 16 IPSW is required"
+        exit 1
+    fi
+    if [[ $VERSION != 16.1* ]]; then
+        echo "Only iPadOS 16.1.x is supported at the moment!"
         exit 1
     fi
     opts_menu_mini4_ipados16
 elif [[ $mini4_opts_16 == 2 ]]; then
-    ipados16_mini4_restore_special
+    ipsw_selector base
+    opts_menu_mini4_ipados16
 elif [[ $mini4_opts_16 == 3 ]]; then
+    ipsw_selector donor
+    if [[ $VERSION_DONOR != $VERSION && $VERSION_DONOR != 16.1 && $VERSION != 16.1* ]]; then
+        echo "Donor version must match your target version!"
+        exit 1
+    fi
+    opts_menu_mini4_ipados16
+elif [[ $mini4_opts_16 == 4 ]]; then
+    ipados16_mini4_restore_special
+elif [[ $mini4_opts_16 == 5 ]]; then
     reset_restore_vars
     restore_utils
 fi
