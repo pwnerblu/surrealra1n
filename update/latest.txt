@@ -1,5 +1,8 @@
-v2.3 beta 10
+v2.3 beta 11
 
 RELEASE NOTES:
 
-Switch from usbliter8ctl to primepwn as some users python environments break iBSS send...
+Support tether upgrades to iPadOS 16.1.x on iPad mini 4.
+Somewhat broken at the moment, not recommended for daily usage.
+
+Patches source: https://github.com/pwnerblu/ipadmini4-ipados16-patches
