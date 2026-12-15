@@ -1,8 +1,8 @@
-v2.3 beta 11
+v2.3 beta 12
 
 RELEASE NOTES:
 
-Support tether upgrades to iPadOS 16.1.x on iPad mini 4.
-Somewhat broken at the moment, not recommended for daily usage.
+Not recommended for daily usage.
+Fixed App Store/AirDrop (maybe) on iPad mini 4 16.1.x.
 
 Patches source: https://github.com/pwnerblu/ipadmini4-ipados16-patches
