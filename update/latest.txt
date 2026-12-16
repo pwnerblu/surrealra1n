@@ -1,8 +1,6 @@
-v2.3 beta 12
+v2.3 beta 13
 
 RELEASE NOTES:
 
-Not recommended for daily usage.
-Fixed App Store/AirDrop (maybe) on iPad mini 4 16.1.x.
-
-Patches source: https://github.com/pwnerblu/ipadmini4-ipados16-patches
+Remove 14.0 beta 2 support for touch 6 tether upgrades, add iOS 14.0 (final) - 14.1 tether upgrade support for iPod touch 6.
+iOS 14.2 - 14.8 eta s0n.
