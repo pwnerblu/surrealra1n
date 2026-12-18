@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3 beta 13"
+CURRENT_VERSION="v2.3 RC"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -5397,6 +5397,39 @@ elif [[ $VERSION == 14.0.1 ]]; then
 elif [[ $VERSION == 14.1 ]]; then
     url_13kdonor="https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-56586/521FAB16-3A89-41BD-8CFB-260D00496DC5/iPhone_4.7_14.1_18A8395_Restore.ipsw"
     cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020FallFCS/fullrestores/001-74349/0C621890-0FAD-44D1-892E-642285808D95/iPhone_4.7_14.2_18B92_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.3 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2020WinterFCS/fullrestores/001-87647/45E44665-BF0B-4096-BE86-B6C9DAAD0767/iPhone_4.7_14.3_18C66_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.4 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021WinterFCS/fullrestores/001-97948/4723C303-5083-425F-AA7B-66485F4D6625/iPhone_4.7_14.4_18D52_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.4.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021WinterFCS/fullrestores/071-11226/FFEB55F1-EF79-427D-AA63-7F8729F999D3/iPhone_4.7_14.4.1_18D61_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.4.2 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021WinterFCS/fullrestores/071-23273/7EED4113-805E-455A-B7F9-645AB56887BA/iPhone_4.7_14.4.2_18D70_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.5 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021SpringFCS/fullrestores/071-17710/4B2CE1AA-DBBF-47E6-B541-F4E4F745C604/iPhone_4.7_14.5_18E199_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.5.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021SpringFCS/fullrestores/071-33887/9AEEF259-E050-4468-841C-492624B7AB6D/iPhone_4.7_14.5.1_18E212_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.6 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021SpringFCS/fullrestores/071-45224/8DA86D5E-6588-4E37-BCA0-C3B1570D5C92/iPhone_4.7_14.6_18F72_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.7 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021SummerFCS/fullrestores/071-71150/A8959FA6-026B-4BDA-9D42-F93616CEB79D/iPhone_4.7_14.7_18G69_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.7.1 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021SummerFCS/fullrestores/071-74025/195A0D90-3FE2-4D4D-AE83-842CBD69C046/iPhone_4.7_14.7.1_18G82_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
+elif [[ $VERSION == 14.8 ]]; then
+    url_13kdonor="https://updates.cdn-apple.com/2021FallFCS/fullrestores/071-97932/2C2C8127-289D-44D6-93D6-2BA03D0D6E0D/iPhone_4.7_14.8_18H17_Restore.ipsw"
+    cp -v hax/DeviceTree.$BOARDID.14.0.im4p hax/DeviceTree.$BOARDID.$VERSION.im4p
 fi
 ( cd work && sudo ../bin/pzb -g kernelcache.release.n71 $url_13kdonor )
 # DeviceTree
@@ -5410,7 +5443,7 @@ fi
 #
 ./bin/apfs-dmg extract $rootfs_13_dmg work/rootfs13.dmg
 if [[ $VERSION == 14.* ]]; then
-    grow_to="6600000000"
+    grow_to="6950000000"
     #cp -v tmp2/Firmware/$rootfs_13_dmg_name.trustcache tmp1/Firmware/$rootfs_12_dmg_name.trustcache
 else
     grow_to="6400000000"
@@ -5453,6 +5486,8 @@ cp -v rootfs13ipad/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64 
 #./bin/trustcache append work/trustcache.raw rootfs13/usr/sbin/bluetoothd
 #./bin/trustcache append work/trustcache.raw rootfs13/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
 #./bin/img4 -i work/trustcache.raw -o tmp1/Firmware/$rootfs_12_dmg_name.trustcache -A -T trst
+hdiutil detach rootfs13
+hdiutil detach rootfs13ipad
 # Patch kernels!
 ./bin/img4 -i tmp3/kernelcache.release.ipad5 -o work/kernel.raw
 ./bin/img4 -i work/kernelcache.release.n71 -o work/kernel-6s.raw
@@ -5472,8 +5507,6 @@ fi
 ./bin/img4 -i tmp3/kernelcache.release.ipad5 -o $restoredir/kernel.im4p -T rkrn -P work/kernel.diff
 # Done!
 hdiutil detach rootfs12
-hdiutil detach rootfs13
-hdiutil detach rootfs13ipad
 rm -rf "tmp3"
 rm -rf $rootfs_13_dmg
 rm -rf $rootfs_12_dmg
@@ -5645,8 +5678,8 @@ echo "5. Back"
 read -p "Please input an option (1-4): " touch6_opts_select
 if [[ $touch6_opts_select == 1 ]]; then
     ipsw_selector target
-    if [[ $VERSION != 13.* && $VERSION != 14.0* && $VERSION != 14.1* ]]; then
-        echo "Only iOS 13 or 14.0-14.1 IPSW is allowed!"
+    if [[ $VERSION != 13.* && $VERSION != 14.* ]]; then
+        echo "Only iOS 13 or 14 IPSW is allowed!"
         exit 1
     fi
     opts_menu_ipodtouch6_ios13
@@ -6263,6 +6296,14 @@ fi
 }
 
 main_menu(){
+
+if [[ $IDENTIFIER == iPhone11* || $IDENTIFIER == iPhone12* || $IDENTIFIER == iPad11* || $IDENTIFIER == iPad12* ]]; then
+    echo "A12/A13 downgrades have suddenly broke starting around December 8th, likely relating to a change in Apple's TSS server."
+    echo "For reasons (see issue #226 on GitHub), we have disabled the functionality of surrealra1n temporarily for A12/A13."
+    echo "Thank you for anyone that used the feature before it suddenly broke. We will investigate and fix this within a future update."
+    echo "ETA is unknown. The fix may take weeks or months. Any issues begging for ETA will be closed as not planned."
+    exit 1
+fi
 
 clear
 echo "$INFO_TEXT"
