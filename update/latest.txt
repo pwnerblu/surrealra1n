@@ -1,6 +1,8 @@
-v2.3 beta 13
+v2.3 RC
 
 RELEASE NOTES:
 
-Remove 14.0 beta 2 support for touch 6 tether upgrades, add iOS 14.0 (final) - 14.1 tether upgrade support for iPod touch 6.
-iOS 14.2 - 14.8 eta s0n.
+Disable A12/A13 downgrades temporarily (see #226).
+Add up to iOS 14.8 tether upgrade support for iPod touch 6.
+
+Something is coming soon this Christmas to an iPod touch 6 near you, guess what it is!
