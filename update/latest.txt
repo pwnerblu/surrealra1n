@@ -1,8 +1,6 @@
-v2.3 RC
+v2.3 RC 2
 
 RELEASE NOTES:
 
-Disable A12/A13 downgrades temporarily (see #226).
-Add up to iOS 14.8 tether upgrade support for iPod touch 6.
-
-Something is coming soon this Christmas to an iPod touch 6 near you, guess what it is!
+Disable iOS 13-15 downgrade support on A13 because for some reason it causes iBoot panics on 27.3's base IPSW.
+Will find a fix eventually, but do not beg for an ETA.
