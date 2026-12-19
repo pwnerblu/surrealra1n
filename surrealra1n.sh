@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3 RC"
+CURRENT_VERSION="v2.3 RC 2"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -893,7 +893,7 @@ elif [[ $dist == 3 ]]; then
     #
     curl -L -o bin/zenity https://github.com/LukeZGD/Legacy-iOS-Kit/raw/refs/heads/main/bin/macos/zenity
     # iboot patcher oops
-    curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/05cd068ca7ec03d20e85103c1a3778634c8cf346/patch.c
+    curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/07f60ba89b5fc8ab9a5715ddc9a85f6b114f2bd2/patch.c
     gcc ibootpatch.c -o bin/iBootPatch
     rm -rf ibootpatch.c
     # from spironolactone oops
@@ -1065,7 +1065,7 @@ elif [[ $dist == 4 ]]; then
     curl -L -o bin/lib/libplist-2.0.12.dylib https://github.com/LukeZGD/Legacy-iOS-Kit/raw/refs/heads/test/bin/macos/lib/libplist-2.0.12.dylib
     curl -L -o bin/zenity https://github.com/LukeZGD/Legacy-iOS-Kit/raw/refs/heads/main/bin/macos/zenity
     # iboot patcher oops
-    curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/05cd068ca7ec03d20e85103c1a3778634c8cf346/patch.c
+    curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/07f60ba89b5fc8ab9a5715ddc9a85f6b114f2bd2/patch.c
     gcc ibootpatch.c -o bin/iBootPatch
     rm -rf ibootpatch.c
     # from spironolactone oops
@@ -1220,7 +1220,7 @@ else
     download_with_retry "https://github.com/LukeZGD/Legacy-iOS-Kit/raw/refs/heads/test/bin/linux/x86_64/primepwn" "bin/primepwn" 1024
     # sshpass
     # iboot patcher oops
-    curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/05cd068ca7ec03d20e85103c1a3778634c8cf346/patch.c
+    curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/07f60ba89b5fc8ab9a5715ddc9a85f6b114f2bd2/patch.c
     gcc ibootpatch.c -o bin/iBootPatch
     rm -rf ibootpatch.c
     download_with_retry "https://github.com/CRKatri/trustcache/releases/download/v2.0/trustcache_linux_x86_64" "bin/trustcache" 1024
@@ -1846,9 +1846,9 @@ elif [[ $IDENTIFIER == iPhone10* ]]; then
 elif [[ $IDENTIFIER == iPhone11* ]]; then
     LATEST_VERSION="18.7.12"
 elif [[ $IDENTIFIER == iPhone12* || $IDENTIFIER == iPad12* ]]; then
-    LATEST_VERSION="27.2.1"
+    LATEST_VERSION="27.3"
 elif [[ $IDENTIFIER == iPad11* ]]; then
-    LATEST_VERSION="26.7.3"
+    LATEST_VERSION="26.7.4"
 else
     LATEST_VERSION="12.5.8"
 fi
@@ -3540,30 +3540,13 @@ if [[ $VERSION == 14.5* || $VERSION == 14.6* || $VERSION == 14.7* || $VERSION ==
     fi
     ( cd work && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url )
     ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
-    ./bin/iBoot64Patcher2 work/iBSS.raw boot/$IDENTIFIER/iBSS.patch 
-    ./bin/iBoot64Patcher2 work/iBSS.raw work/iBSS.patchboot -b "-v"
-    ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
-    ./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
-elif [[ $VERSION == 15.* ]]; then
-    ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
-    ./bin/iBootPatch work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
-    ./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patchboot 
-    ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
-    ./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
-elif [[ $VERSION == 14.* ]] && [[ $IDENTIFIER == iPhone12* ]]; then
-    # use different patch method for A13 iOS 14. use updated iBootPatch
-    ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
-    ./bin/iBootPatch work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
-    ./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patchboot
-    ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
-    ./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
 else
     ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
-    ./bin/iBoot64Patcher2 work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
-    ./bin/iBoot64Patcher2 work/iBSS.raw work/iBSS.patchboot -b "-v"
-    ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
-    ./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
 fi
+./bin/iBootPatch work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
+./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patchboot
+./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
+./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
 #
 restore_ramdisk_dmg=$(find_dmg tmp1 smallest)
 restored="restored_external"
@@ -5777,6 +5760,12 @@ echo "4. Back"
 read -p "Please input an option (1-4): " tether_options
 if [[ $tether_options == 1 ]]; then
     ipsw_selector target
+    if [[ $VERSION == 13.* || $VERSION == 14.* || $VERSION == 15.* ]] && [[ $IDENTIFIER == iPhone12* || $IDENTIFIER == iPad12* ]]; then
+        echo "For some reason, iOS 15 and lower downgrades are broken at the moment (failing to enter restore mode, iBoot panic)"
+        echo "Unrelated to the manifest overflow problem."
+        echo "Please downgrade to iOS 16 instead."
+        exit 1
+    fi
     restore_tethered_opts
 elif [[ $tether_options == 2 ]]; then
     ipsw_selector base
@@ -6296,14 +6285,6 @@ fi
 }
 
 main_menu(){
-
-if [[ $IDENTIFIER == iPhone11* || $IDENTIFIER == iPhone12* || $IDENTIFIER == iPad11* || $IDENTIFIER == iPad12* ]]; then
-    echo "A12/A13 downgrades have suddenly broke starting around December 8th, likely relating to a change in Apple's TSS server."
-    echo "For reasons (see issue #226 on GitHub), we have disabled the functionality of surrealra1n temporarily for A12/A13."
-    echo "Thank you for anyone that used the feature before it suddenly broke. We will investigate and fix this within a future update."
-    echo "ETA is unknown. The fix may take weeks or months. Any issues begging for ETA will be closed as not planned."
-    exit 1
-fi
 
 clear
 echo "$INFO_TEXT"
