@@ -619,6 +619,46 @@ fetch_firmware() {
     return 0
 }
 
+
+# Resolve the newest currently signed full IPSW for this device from ipsw.me.
+# This replaces the per-device hardcoded LATEST_VERSION values used as the
+# tethered-restore base IPSW. Target IPSWs remain independently selectable.
+fetch_latest_signed_version(){
+    local api_url="https://api.ipsw.me/v4/ipsw/device/$IDENTIFIER"
+    local json signed_version signed_build
+
+    echo "Checking currently signed IPSWs for $IDENTIFIER..."
+    json=$(curl -fsSL -H 'accept: application/json' "$api_url") || {
+        echo "ERROR: Could not query ipsw.me for signing status."
+        return 1
+    }
+    if ! echo "$json" | jq -e '.firmwares | type == "array"' >/dev/null 2>&1; then
+        echo "ERROR: ipsw.me returned an invalid firmware list."
+        return 1
+    fi
+
+    signed_version=$(echo "$json" | jq -r '
+        [.firmwares[] | select(.signed == true)]
+        | sort_by(.releasedate // .uploaddate // "")
+        | last
+        | .version // empty
+    ')
+    signed_build=$(echo "$json" | jq -r --arg v "$signed_version" '
+        first(.firmwares[] | select(.version == $v and .signed == true))
+        | .buildid // empty
+    ')
+
+    if [[ -z "$signed_version" || "$signed_version" == "null" ]]; then
+        echo "ERROR: No currently signed IPSW was reported for $IDENTIFIER."
+        return 1
+    fi
+
+    LATEST_VERSION="$signed_version"
+    LATEST_BUILD="$signed_build"
+    echo "Latest signed base IPSW: iOS $LATEST_VERSION${LATEST_BUILD:+ (build $LATEST_BUILD)}"
+    return 0
+}
+
 ipsw_selector(){
     echo "Please select a method to obtain the $1 ipsw."
     echo "1. Select an IPSW file"
@@ -637,7 +677,7 @@ ipsw_selector(){
             BUILD=$(grep -A1 "ProductBuildVersion" work/BuildManifest.plist | grep -o '<string>[^<]*</string>' | head -1 | sed 's/<[^>]*>//g')
             VERSION=$(grep -A1 "ProductVersion" work/BuildManifest.plist | grep -o '<string>[^<]*</string>' | head -1 | sed 's/<[^>]*>//g')
         elif [[ $1 == "base" ]]; then
-            IPSW_PATH_LATEST=$(pick_file "Select iOS $LATEST_VERSION IPSW file")
+            IPSW_PATH_LATEST=$(pick_file "Select currently signed iOS $LATEST_VERSION IPSW file")
             if [[ -z "$IPSW_PATH_LATEST" ]]; then
                 echo "No IPSW selected. Aborting."
                 exit 1
@@ -1539,18 +1579,9 @@ elif [[ $IDENTIFIER == iPad5,4 ]]; then
     NAME="iPad Air 2 (Cellular, $BOARDID) - $IDENTIFIER"
 fi
 
-if [[ $IDENTIFIER == iPad5* ]]; then
-    LATEST_VERSION="15.8.8"
-elif [[ $IDENTIFIER == iPhone10* ]]; then
-    LATEST_VERSION="16.7.16"
-elif [[ $IDENTIFIER == iPhone11* ]]; then
-    LATEST_VERSION="18.7.12"
-elif [[ $IDENTIFIER == iPhone12* ]]; then
-    LATEST_VERSION="27.2.1"
-elif [[ $IDENTIFIER == iPad11* ]]; then
-    LATEST_VERSION="26.7.3"
-else
-    LATEST_VERSION="12.5.8"
+if ! fetch_latest_signed_version; then
+    echo "Unable to determine a signed base IPSW for $IDENTIFIER."
+    exit 1
 fi
 
 IBSS="iBSS.$REFER2.RELEASE.im4p"
@@ -2099,6 +2130,180 @@ sudo mv -v $sep_name $sep_path
 
 }
 
+patch_ibss_manifest_overflow(){
+local ibss_file="$1"
+if [[ ! -f "$ibss_file" ]]; then
+    echo "WARNING: patch_ibss_manifest_overflow: file not found: $ibss_file"
+    return 0
+fi
+python3 - "$ibss_file" <<'PY'
+import array
+import struct
+import sys
+
+path = sys.argv[1]
+with open(path, "rb") as f:
+    data = bytearray(f.read())
+
+anchor = b"chosen/manifest-properties\x00"
+str_off = data.find(anchor)
+if str_off == -1:
+    print(f"[manifest-patch] anchor not found in {path}, skipping")
+    sys.exit(0)
+
+# Work on 4-byte aligned instruction array for fast scanning
+n_words = len(data) // 4
+words = array.array("I")
+words.frombytes(memoryview(data)[: n_words * 4])
+if sys.byteorder != "little":
+    words.byteswap()
+
+str_page = str_off & ~0xFFF
+str_lo = str_off & 0xFFF
+
+xrefs = []
+for idx, insn in enumerate(words):
+    top = insn & 0x9F000000
+    if top == 0x10000000:  # ADR Xd, #imm
+        imm = (((insn >> 5) & 0x7FFFF) << 2) | ((insn >> 29) & 3)
+        if imm & (1 << 20):
+            imm -= 1 << 21
+        if (idx * 4) + imm == str_off:
+            xrefs.append(idx)
+    elif top == 0x90000000:  # ADRP Xd, #page
+        imm = (((insn >> 5) & 0x7FFFF) << 2) | ((insn >> 29) & 3)
+        if imm & (1 << 20):
+            imm -= 1 << 21
+        page = ((idx * 4) & ~0xFFF) + (imm << 12)
+        if page == str_page:
+            rd = insn & 0x1F
+            for k in range(1, 9):
+                if idx + k >= n_words:
+                    break
+                ni = words[idx + k]
+                if (ni & 0xFFC00000) == 0x91000000:  # ADD Xd, Xn, #imm12
+                    rn = (ni >> 5) & 0x1F
+                    add_imm = (ni >> 10) & 0xFFF
+                    if rn == rd and add_imm == str_lo:
+                        xrefs.append(idx)
+                        break
+
+if not xrefs:
+    print(f"[manifest-patch] no xref to chosen/manifest-properties in {path}, skipping")
+    sys.exit(0)
+
+def is_mov_neg1(w):
+    return (w & 0xFFFFFFE0) in (0x12800000, 0x92800000)  # movn wD/xD, #0
+
+def is_ldrb_near(idx):
+    for back in (1, 2, 3):
+        if idx - back < 0:
+            break
+        w = words[idx - back]
+        if (w & 0xFFC00000) == 0x39400000:  # ldrb wT, [xN, #imm]
+            return True
+        if (w & 0xFFE00C00) in (0x38400000, 0x38600800):  # ldurb / ldrb reg
+            return True
+    return False
+
+patched = False
+already = False
+
+for xref_idx in xrefs:
+    # Determine function start bound (stop at pacibsp or 80 insns back;
+    # do NOT stop at ret/retab since the error path has an inline early return)
+    start_idx = max(0, xref_idx - 80)
+    for j in range(xref_idx - 1, start_idx - 1, -1):
+        if words[j] == 0xD503237F:  # pacibsp
+            start_idx = j
+            break
+
+    # Pattern A: ldrb wN, [overflow]; cbz/tbz wN, <ok>; mov wM, #-1
+    for i in range(xref_idx - 1, start_idx, -1):
+        if i + 1 >= n_words:
+            continue
+        insn = words[i]
+        nxt = words[i + 1]
+        if not (is_mov_neg1(nxt) and is_ldrb_near(i)):
+            continue
+        if (insn & 0xFF000000) == 0x34000000:  # cbz wN, imm19
+            imm = (insn >> 5) & 0x7FFFF
+            if imm & 0x40000:
+                imm -= 0x80000
+            if 1 < imm and i + imm <= xref_idx:
+                new_insn = 0x14000000 | (imm & 0x3FFFFFF)  # b imm26
+                struct.pack_into("<I", data, i * 4, new_insn)
+                print(f"[manifest-patch] Patched {path} @ 0x{i*4:x}: 0x{insn:08x} -> 0x{new_insn:08x} (cbz -> b)")
+                patched = True
+                break
+        elif (insn & 0x7F000000) == 0x36000000:  # tbz wN/xN, #bit, imm14
+            imm = (insn >> 5) & 0x3FFF
+            if imm & 0x2000:
+                imm -= 0x4000
+            if 1 < imm and i + imm <= xref_idx:
+                new_insn = 0x14000000 | (imm & 0x3FFFFFF)
+                struct.pack_into("<I", data, i * 4, new_insn)
+                print(f"[manifest-patch] Patched {path} @ 0x{i*4:x}: 0x{insn:08x} -> 0x{new_insn:08x} (tbz -> b)")
+                patched = True
+                break
+        elif (insn & 0xFC000000) == 0x14000000:  # already b imm26
+            imm = insn & 0x3FFFFFF
+            if imm & 0x2000000:
+                imm -= 0x4000000
+            if 1 < imm and i + imm <= xref_idx:
+                print(f"[manifest-patch] Already patched {path} @ 0x{i*4:x}")
+                already = True
+                break
+
+    if patched or already:
+        break
+
+    # Pattern B (e.g. iOS 13/14):
+    #   ldrb wA, [has_manifest]; cbz/tbz wA, <err>
+    #   ldrb wC, [overflow];     cbnz/tbnz wC, <err>  (same <err> or <err> starts with mov wM, #-1)
+    def decode_cond_br(idx, w):
+        if (w & 0xFE000000) == 0x34000000:  # cbz / cbnz wN, imm19
+            imm = (w >> 5) & 0x7FFFF
+            if imm & 0x40000:
+                imm -= 0x80000
+            return ("cbnz" if (w & 0x01000000) else "cbz"), idx + imm
+        if (w & 0xFE000000) == 0x36000000:  # tbz / tbnz wN, #bit, imm14
+            imm = (w >> 5) & 0x3FFF
+            if imm & 0x2000:
+                imm -= 0x4000
+            return ("tbnz" if (w & 0x01000000) else "tbz"), idx + imm
+        return None, None
+
+    zero_err_targets = {}
+    for i in range(start_idx, xref_idx):
+        insn = words[i]
+        kind, target = decode_cond_br(i, insn)
+        if kind in ("cbz", "tbz") and is_ldrb_near(i) and target > xref_idx:
+            zero_err_targets[target] = i
+        elif kind in ("cbnz", "tbnz") and is_ldrb_near(i):
+            if (target in zero_err_targets) or (0 <= target < n_words and is_mov_neg1(words[target])):
+                new_insn = 0xD503201F  # nop
+                struct.pack_into("<I", data, i * 4, new_insn)
+                print(f"[manifest-patch] Patched {path} @ 0x{i*4:x}: 0x{insn:08x} -> 0x{new_insn:08x} ({kind} -> nop)")
+                patched = True
+                break
+        elif insn == 0xD503201F and zero_err_targets and is_ldrb_near(i):
+            if any(0 < i - z_idx <= 6 for z_idx in zero_err_targets.values()):
+                print(f"[manifest-patch] Already patched {path} @ 0x{i*4:x}")
+                already = True
+                break
+
+    if patched or already:
+        break
+
+if patched:
+    with open(path, "wb") as f:
+        f.write(data)
+elif not already:
+    print(f"[manifest-patch] WARNING: overflow check pattern not found in {path}, left untouched")
+PY
+}
+
 prepatch_ibssibec_fr(){
 
 sudo mkdir -p /tmp/futurerestore
@@ -2121,6 +2326,7 @@ if [[ $VERSION == 10.3* || $VERSION == 11.* || $VERSION == 12.* || $VERSION == 1
         ( cd work && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url && sudo ../bin/pzb -g Firmware/dfu/$IBEC $ipsw_url )
     fi
     ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
     ./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patched
     if [[ $IDENTIFIER == iPhone10* ]]; then
@@ -2151,6 +2357,7 @@ else
     sudo mv -v $IBSS work/
     sudo mv -v $IBEC work/
     ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
     ./bin/iBoot64Patcher work/iBSS.raw work/iBSS.patched
     ./bin/iBoot64Patcher work/iBEC.raw work/iBEC.patched -b "rd=md0 debug=0x2014e -v wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1" -n
@@ -2796,6 +3003,7 @@ unzip "$IPSW_PATH" -d tmp1
 unzip "$IPSW_PATH_LATEST" -d tmp2
 mkdir -p work
 ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+patch_ibss_manifest_overflow work/iBSS.raw
 ./bin/iBootPatch work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
 ./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patchboot 
 ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
@@ -3173,6 +3381,7 @@ if [[ $VERSION == 14.0 ]] && [[ $BUILD != 18A373 ]] && [[ $IDENTIFIER == iPhone1
     fi
     ( cd work && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url )
     ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/iBoot64Patcher2 work/iBSS.raw boot/$IDENTIFIER/iBSS.patch 
     ./bin/iBoot64Patcher2 work/iBSS.raw work/iBSS.patchboot -b "-v"
     ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
@@ -3187,12 +3396,14 @@ elif [[ $VERSION == 14.5* || $VERSION == 14.6* || $VERSION == 14.7* || $VERSION 
     fi
     ( cd work && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url )
     ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/iBoot64Patcher2 work/iBSS.raw boot/$IDENTIFIER/iBSS.patch 
     ./bin/iBoot64Patcher2 work/iBSS.raw work/iBSS.patchboot -b "-v"
     ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
     ./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
 elif [[ $VERSION == 15.* ]]; then
     ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/iBootPatch work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
     ./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patchboot 
     ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
@@ -3200,12 +3411,14 @@ elif [[ $VERSION == 15.* ]]; then
 elif [[ $VERSION == 14.* ]] && [[ $IDENTIFIER == iPhone12* ]]; then
     # use different patch method for A13 iOS 14. use updated iBootPatch
     ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/iBootPatch work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
     ./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patchboot
     ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
     ./bin/img4 -i boot/$IDENTIFIER/iBSS.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
 else
     ./bin/img4 -i tmp1/Firmware/dfu/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/iBoot64Patcher2 work/iBSS.raw boot/$IDENTIFIER/iBSS.patch
     ./bin/iBoot64Patcher2 work/iBSS.raw work/iBSS.patchboot -b "-v"
     ./bin/iBootpatch2 work/iBSS.patchboot boot/$IDENTIFIER/$VERSION/iBSS.boot
@@ -3443,6 +3656,7 @@ if [[ $VERSION == 10.2* || $VERSION == 10.1* ]]; then
     unzip -j "$IPSW_PATH" "Firmware/dfu/$IBEC10" -d work
     unzip -j "$IPSW_PATH" "Firmware/all_flash/$ALLFLASH/$DEVICETREE" -d work
     ./bin/img4 -i work/$IBSS10 -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/img4 -i work/$IBEC10 -o work/iBEC.raw -k $IBEC_KEY
 else
     krnl="$KERNEL"
@@ -3453,6 +3667,7 @@ else
         ( cd work && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url && sudo ../bin/pzb -g Firmware/dfu/$IBEC $ipsw_url )
     fi
     ./bin/img4 -i work/$IBSS -o work/iBSS.raw -k $IBSS_KEY
+    patch_ibss_manifest_overflow work/iBSS.raw
     ./bin/img4 -i work/$IBEC -o work/iBEC.raw -k $IBEC_KEY
 fi
 if [[ $VERSION == 10.* || $VERSION == 11.* || $VERSION == 12.* ]]; then
@@ -4318,6 +4533,7 @@ unzip -j "$IPSW_PATH" "Firmware/dfu/$IBEC_2" -d work
 unzip -j "$IPSW_PATH" "Firmware/all_flash/$ALLFLASH/$DEVICETREE" -d work
 unzip -j "$IPSW_PATH" "$KERNEL10" -d work
 ./bin/img4 -i work/$IBSS_2 -o work/iBSS.raw -k $IBSS_KEY
+patch_ibss_manifest_overflow work/iBSS.raw
 ./bin/img4 -i work/$IBEC_2 -o work/iBEC.raw -k $IBEC_KEY
 ./bin/img4 -i work/$DEVICETREE -o work/DeviceTree.im4p -k $DTRE_KEY -D
 ./bin/img4 -i work/$KERNEL10 -o work/kernel.raw -k $KRNL_KEY
@@ -4391,6 +4607,7 @@ if [[ $IDENTIFIER == iPad5,2 || $IDENTIFIER == iPhone7* ]]; then
     ( cd work && sudo ../bin/pzb -g $KERNEL10 $ipsw_url )
 fi
 ./bin/img4 -i work/$IBSS10 -o tmp1/iBSS.raw -k $IBSS_KEY2
+patch_ibss_manifest_overflow tmp1/iBSS.raw
 ./bin/img4 -i work/$IBEC10  -o tmp1/iBEC.raw -k $IBEC_KEY2
 ./bin/kairos tmp1/iBSS.raw tmp1/iBSS.patch
 ./bin/kairos tmp1/iBEC.raw tmp1/iBEC.patch -b "rd=md0 debug=0x2014e -v wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1"
@@ -4421,6 +4638,7 @@ perl -pi -e 's/content-protect/content-protecV/g' tmp1/DeviceTree.raw
 other_device(){
 
 ./bin/img4 -i tmp1/Firmware/dfu/$IBSS_2 -o tmp1/iBSS.raw -k $IBSS_KEY
+patch_ibss_manifest_overflow tmp1/iBSS.raw
 ./bin/img4 -i tmp1/Firmware/dfu/$IBEC_2 -o tmp1/iBEC.raw -k $IBEC_KEY
 ./bin/$ibootpatcher tmp1/iBSS.raw tmp1/iBSS.patch
 ./bin/$ibootpatcher tmp1/iBEC.raw tmp1/iBEC.patch -b "rd=md0 debug=0x2014e -v wdt=-1 nand-enable-reformat=1 -restore amfi=0xff cs_enforcement_disable=1"
@@ -4490,6 +4708,7 @@ mkdir -p work
 ./bin/img4tool -s "$SHSH_PATH" -e -m "$IDENTIFIER-im4m"
 im4m="$IDENTIFIER-im4m"
 ./bin/img4 -i work/$IBSS -o work/iBSS.dec -k $IBSS_KEY
+patch_ibss_manifest_overflow work/iBSS.dec
 ./bin/img4 -i work/$IBEC -o work/iBEC.dec -k $IBEC_KEY
 ./bin/iBoot64Patcher work/iBSS.dec work/iBSS.patch
 ./bin/iBoot64Patcher work/iBEC.dec work/iBEC.patch
@@ -4964,6 +5183,7 @@ curl -L -o work/ssh.tar.gz https://github.com/verygenericname/sshtars/raw/refs/h
 gzip -d work/ssh.tar.gz
 ( cd work && sudo ../bin/pzb -g $ramdisk_dmg $ipsw_url && sudo ../bin/pzb -g Firmware/$ramdisk_dmg.trustcache $ipsw_url && sudo ../bin/pzb -g Firmware/agx/$GFX $ipsw_url && sudo ../bin/pzb -g Firmware/ane/$ANE $ipsw_url && sudo ../bin/pzb -g Firmware/$IOFW $ipsw_url && sudo ../bin/pzb -g Firmware/all_flash/$DEVICETREE $ipsw_url && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url && sudo ../bin/pzb -g $KERNEL $ipsw_url )
 ./bin/img4 -i work/$IBSS -o work/iBSS.raw $key
+patch_ibss_manifest_overflow work/iBSS.raw
 ./bin/iBootPatch -v -b "-v rd=md0 wdt=-1" work/iBSS.raw $sshrd_path/iBSS.patch
 # kernel
 ./bin/img4tool -e work/$KERNEL -o work/kernel.raw
@@ -5043,6 +5263,7 @@ fi
 ./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/newfs_apfs -A -D -o role=r -v DataX /dev/disk0s1 || true"
 ( cd work && sudo ../bin/pzb -g Firmware/dfu/$IBSS $ipsw_url )
 ./bin/img4 -i work/$IBSS -o work/iBSS.raw
+patch_ibss_manifest_overflow work/iBSS.raw
 ./bin/iBootPatch -v -b "-v" work/iBSS.raw work/iBSS.patch
 ./bin/iBootpatch3 work/iBSS.patch $boot_dir/iBSS.boot
 ./bin/sshpass -p "alpine" ssh root@127.0.0.1 -p2222 -o StrictHostKeyChecking=no "/sbin/mount_apfs $data /mnt2 || true"
