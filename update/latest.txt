@@ -1,6 +1,15 @@
-v2.3 RC 2
+v2.3
 
 RELEASE NOTES:
 
-Disable iOS 13-15 downgrade support on A13 because for some reason it causes iBoot panics on 27.3's base IPSW.
-Will find a fix eventually, but do not beg for an ETA.
+Updates, including:
+
+Fixing activation issue on A12/A13 iOS 14/15 downgrades (unfortunately for A13 iOS 15 and lower is disabled for right now due to a serious issue).
+
+SEP Bridge by @dethr1der for iOS 7.0 iPhone 5S (GSM, iPhone6,1) tether downgrades with proper SEP.
+
+iPad mini 4 iPadOS 16 tether upgrade support (partially). 16.1.x only, rotation, Touch ID and certain things may not work.
+
+iPod touch 6 iOS 13/14 tether upgrading support.
+
+And so on.
