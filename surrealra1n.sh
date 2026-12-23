@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3"
+CURRENT_VERSION="v2.3.1"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -870,6 +870,7 @@ elif [[ $dist == 3 ]]; then
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
     gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
+    gcc ipadmini4-ipados16-patches/locationdpatcher.c -o bin/locationdpatcher
     gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
     cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
     gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
@@ -1044,6 +1045,7 @@ elif [[ $dist == 4 ]]; then
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
     gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
+    gcc ipadmini4-ipados16-patches/locationdpatcher.c -o bin/locationdpatcher
     gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
     cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
     gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
@@ -1844,11 +1846,11 @@ if [[ $IDENTIFIER == iPad5* ]]; then
 elif [[ $IDENTIFIER == iPhone10* ]]; then
     LATEST_VERSION="16.7.16"
 elif [[ $IDENTIFIER == iPhone11* ]]; then
-    LATEST_VERSION="18.7.12"
+    LATEST_VERSION="18.7.13"
 elif [[ $IDENTIFIER == iPhone12* || $IDENTIFIER == iPad12* ]]; then
-    LATEST_VERSION="27.3"
+    LATEST_VERSION="27.3.1"
 elif [[ $IDENTIFIER == iPad11* ]]; then
-    LATEST_VERSION="26.7.4"
+    LATEST_VERSION="26.7.5"
 else
     LATEST_VERSION="12.5.8"
 fi
@@ -5073,7 +5075,13 @@ unzip "$IPSW_PATH" -d tmp2
 unzip "$IPSW_PATH_LATEST" -d tmp1
 unzip "$IPSW_PATH_DONOR" -d tmp3
 restore_ramdisk_dmg_15=$(find_dmg tmp1 smallest)
-restore_ramdisk_dmg=$(find_dmg tmp2 largest 103000000)
+if [[ $VERSION == 16.3.1 ]]; then
+    restore_ramdisk_dmg="tmp2/096-07503-008.dmg"
+elif [[ $VERSION == 16.4* || $VERSION == 16.5* || $VERSION == 16.6* ]]; then
+    restore_ramdisk_dmg=$(find_dmg tmp2 largest 108000000)
+else
+    restore_ramdisk_dmg=$(find_dmg tmp2 largest 103000000)
+fi
 cryptex_os_dmg=$(find_dmg tmp2 largest 2900000000)
 cryptex_app_dmg=$(find_dmg tmp2 smallest)
 rootfs_15_dmg=$(find_dmg tmp1 largest)
@@ -5112,13 +5120,17 @@ sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo cp -av rootfs15/Library/Audio/Plug-Ins rootfs16/Library/Audio
 sudo cp -av rootfs15/System/Library/PrivateFrameworks/H6ISPServices.framework rootfs16/System/Library/PrivateFrameworks
-#if [[ $VERSION != 16.1* ]]; then
-#    # 16.2 and newer breaks locationd for some reason, bring over the tvOS locationd
-#    #echo "CoreLocation"
-#    #sudo rm -rf rootfs16/System/Library/DataClassMigrators/CoreLocationMigrator.migrator
-#    sudo cp -v rootfs16tv/usr/libexec/locationd rootfs16/usr/libexec
-#fi
-# maybe useful for later
+# needed for 16.2 and later
+if [[ $VERSION != 16.1* ]]; then
+    echo "Version is iPadOS 16.2 or later, locationd hax is needed"
+    ./bin/locationdpatcher rootfs16/usr/libexec/locationd work/locationd.patch
+    ./bin/ldid -e rootfs16/usr/libexec/locationd > work/ents.plist
+    ./bin/ldid -Icom.apple.locationd -Swork/ents.plist work/locationd.patch
+    sudo cp -v work/locationd.patch rootfs16/usr/libexec/locationd
+    sudo chmod 755 rootfs16/usr/libexec/locationd
+    sudo chown 0:0 rootfs16/usr/libexec/locationd
+fi
+# rotation
 echo "oscar"
 sudo cp -v rootfs15/usr/libexec/oscard rootfs16/usr/libexec/oscard
 ./bin/oscardpatcher rootfs16/usr/libexec/oscard work/oscard.patch
@@ -5226,7 +5238,7 @@ fi
 echo "Here is the following known issues:"
 echo "1. Touch ID does not work"
 echo "2. Potentially other issues. Jailbreaking will not work either"
-echo "3. Camera is not fully working, Rotation is not working"
+echo "3. Camera is not fully working"
 read -p "Press enter to continue"
 dfu_helper
 pwn_device
@@ -5725,8 +5737,8 @@ if [[ $mini4_opts_16 == 1 ]]; then
         echo "iPadOS 16 IPSW is required"
         exit 1
     fi
-    if [[ $VERSION != 16.1* ]]; then
-        echo "Only iPadOS 16.1.x is supported at the moment!"
+    if [[ $VERSION == 16.7* ]]; then
+        echo "iPadOS 16.7.x support has not been tested, so it is disabled."
         exit 1
     fi
     opts_menu_mini4_ipados16
@@ -5735,7 +5747,13 @@ elif [[ $mini4_opts_16 == 2 ]]; then
     opts_menu_mini4_ipados16
 elif [[ $mini4_opts_16 == 3 ]]; then
     ipsw_selector donor
-    if [[ $VERSION_DONOR != $VERSION && $VERSION_DONOR != 16.1 && $VERSION != 16.1* ]]; then
+    if [[ $VERSION_DONOR != "$VERSION" &&
+        ! ( $VERSION_DONOR == 16.1 && $VERSION == 16.1* ) &&
+        ! ( $VERSION_DONOR == 16.3 && $VERSION == 16.3* ) &&
+        ! ( $VERSION_DONOR == 16.4 && $VERSION == 16.4* ) &&
+        ! ( $VERSION_DONOR == 16.5 && $VERSION == 16.5* ) &&
+        ! ( $VERSION_DONOR == 16.6 && $VERSION == 16.6* ) &&
+        ! ( $VERSION_DONOR == 16.6 && $VERSION == 16.7* ) ]]; then
         echo "Donor version must match your target version!"
         exit 1
     fi
