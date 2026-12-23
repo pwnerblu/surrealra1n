@@ -1,15 +1,9 @@
-v2.3
+v2.3.1
 
 RELEASE NOTES:
 
 Updates, including:
 
-Fixing activation issue on A12/A13 iOS 14/15 downgrades (unfortunately for A13 iOS 15 and lower is disabled for right now due to a serious issue).
+iPad mini 4, iPadOS 16.2 - 16.6.1 tether upgrading support. Wi-Fi only models. macOS only.
 
-SEP Bridge by @dethr1der for iOS 7.0 iPhone 5S (GSM, iPhone6,1) tether downgrades with proper SEP.
-
-iPad mini 4 iPadOS 16 tether upgrade support (partially). 16.1.x only, rotation, Touch ID and certain things may not work.
-
-iPod touch 6 iOS 13/14 tether upgrading support.
-
-And so on.
+Fix rotation on mini 4 iPadOS 16. Fix will only apply if the custom IPSW is remade.
