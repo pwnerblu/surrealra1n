@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3.1"
+CURRENT_VERSION="v2.3.2"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -897,6 +897,9 @@ elif [[ $dist == 3 ]]; then
     curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/07f60ba89b5fc8ab9a5715ddc9a85f6b114f2bd2/patch.c
     gcc ibootpatch.c -o bin/iBootPatch
     rm -rf ibootpatch.c
+    curl -L -o dtpatcher.c https://gist.githubusercontent.com/pwnerblu/a2018a502c5cc3ada96f58122ef8aae4/raw/424ecb07f51b2aabfc8c5c1d5a16d5499dac9760/dtpatcher.c
+    gcc dtpatcher.c -o bin/dtpatcher
+    rm -rf dtpatcher.c
     # from spironolactone oops
     curl -L -o bin/trustcache https://github.com/Orangera1n/spironolactone/raw/refs/heads/main/Darwin/trustcache
     curl -L -o bin/iBoot64Patcher2 https://github.com/Orangera1n/spironolactone/raw/refs/heads/main/Darwin/iBoot64Patcher_cryptic
@@ -1070,6 +1073,9 @@ elif [[ $dist == 4 ]]; then
     curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/07f60ba89b5fc8ab9a5715ddc9a85f6b114f2bd2/patch.c
     gcc ibootpatch.c -o bin/iBootPatch
     rm -rf ibootpatch.c
+    curl -L -o dtpatcher.c https://gist.githubusercontent.com/pwnerblu/a2018a502c5cc3ada96f58122ef8aae4/raw/424ecb07f51b2aabfc8c5c1d5a16d5499dac9760/dtpatcher.c
+    gcc dtpatcher.c -o bin/dtpatcher
+    rm -rf dtpatcher.c
     # from spironolactone oops
     curl -L -o bin/trustcache https://github.com/Orangera1n/spironolactone/raw/refs/heads/main/Darwin/trustcache
     curl -L -o bin/iBoot64Patcher2 https://github.com/Orangera1n/spironolactone/raw/refs/heads/main/Darwin/iBoot64Patcher_cryptic
@@ -1225,6 +1231,9 @@ else
     curl -L -o ibootpatch.c https://gist.githubusercontent.com/pwnerblu/c759c0060b5167a411b3b3adfcd07572/raw/07f60ba89b5fc8ab9a5715ddc9a85f6b114f2bd2/patch.c
     gcc ibootpatch.c -o bin/iBootPatch
     rm -rf ibootpatch.c
+    curl -L -o dtpatcher.c https://gist.githubusercontent.com/pwnerblu/a2018a502c5cc3ada96f58122ef8aae4/raw/424ecb07f51b2aabfc8c5c1d5a16d5499dac9760/dtpatcher.c
+    gcc dtpatcher.c -o bin/dtpatcher
+    rm -rf dtpatcher.c
     download_with_retry "https://github.com/CRKatri/trustcache/releases/download/v2.0/trustcache_linux_x86_64" "bin/trustcache" 1024
     # fetch pwnerblu fork of Kernel64Patcher and iBootpatch2 for tether booting iOS 14.x on A12 device.
     git clone https://github.com/pwnerblu/Kernel64Patcher --recursive -b dev
@@ -3113,11 +3122,6 @@ make_custom_ipsw_a12_ios16(){
 # LINUX-APFS-RW functionality is entirely deprecated, and only used when
 # do_not_use_libdmg_apfs=1 (--legacy-apfs-handling).
 
-if [[ $VERSION == 17.* ]] && [[ $dist == 1 || $dist == 2 || $dist == 5 ]]; then
-    echo "iOS 17 downgrade is not supported on Linux at the moment."
-    exit 1
-fi
-
 IBSS_KEY=$(grep "ibss-$VERSION:" "$KEY_FILE" | cut -d':' -f2 | xargs)
 mkdir -p restorefiles/$IDENTIFIER/$VERSION
 mkdir -p boot/$IDENTIFIER/$VERSION
@@ -3161,9 +3165,9 @@ cryptex_app=$(find_dmg tmp1 smallest)
 cryptex_app_18=$(find_dmg tmp2 smallest)
 restored="restored_external"
 if [[ $LATEST_VERSION == 18.* ]]; then
-    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 179000000)
+    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 177000000)
 elif [[ $LATEST_VERSION == 27.* ]]; then
-    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 246000000)
+    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 242000000)
 elif [[ $LATEST_VERSION == 26.* ]]; then
     restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 232784000)
 fi
@@ -3200,9 +3204,6 @@ plist["BuildIdentities"][identity]["Manifest"]["KernelCache"]["Info"]["Path"] = 
 with open("tmp2/BuildManifest.plist", "wb") as f:
     plistlib.dump(plist, f)
 PY
-if [[ $VERSION == 17.* ]]; then
-    sudo plutil -replace BuildIdentities.$IDENTITY.Manifest.RestoreDeviceTree.Info.Path -string "Firmware/all_flash/DeviceTree.im4p" tmp2/BuildManifest.plist
-fi
 if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* || $VERSION == 17.4* ]]; then
     cp -v tmp1/Firmware/AOP/$AOP14 tmp2/Firmware/AOP/$AOP
 else
@@ -3251,26 +3252,24 @@ cp -v tmp1/Firmware/$cryptex_app_name.trustcache tmp2/Firmware/$cryptex_app_name
 cp -v tmp1/Firmware/$cryptex_app_name.root_hash tmp2/Firmware/$cryptex_app_name_18.root_hash
 #
 ./bin/img4tool -e tmp1/$KERNEL -o work/kernel.raw
-if [[ $VERSION == 16.* ]]; then
-    ./bin/Kernel64Patcher3 work/kernel.raw work/kernelboot.patch -we -d # patch cryptex1 validations
-else
-    ./bin/Kernel64Patcher3 work/kernel.raw work/kernelboot.patch -we -i -ue -d # patch cryptex1 validations
-fi
+./bin/Kernel64Patcher3 work/kernel.raw work/kernelboot.patch -we -d # patch cryptex1 validations
 rm -rf tmp2/$KERNEL
 ./bin/img4 -i work/kernelboot.patch -o tmp2/$KERNEL2 -A -T krnl -J || true
-if [[ $VERSION == 16.* ]]; then
-    cp -v tmp1/$KERNEL tmp2/$KERNEL
-else
-    # do patch the other Way
-    ./bin/Kernel64Patcher3 work/kernel.raw work/kernel.patch -ue
-    ./bin/img4 -i work/kernel.patch -o tmp2/$KERNEL -A -T krnl -J || true
-    # now patch the devicetree
-    curl -L -o bin/dtpatch.py https://github.com/pwnerblu/usbliter8-fun/raw/refs/heads/main/work-27.0b4-n104/patch_dt2.py
-    ./bin/img4 -i tmp1/Firmware/all_flash/$DEVICETREE -o tmp1/DeviceTree.raw
-    python3 bin/dtpatch.py tmp1/DeviceTree.raw -o tmp1/DeviceTree.patch
-    ./bin/img4 -i tmp1/DeviceTree.patch -o tmp2/Firmware/all_flash/$DEVICETREE -A -T dtre
-    perl -pi -e 's/content-protect/content-protecV/g' tmp1/DeviceTree.raw
-    ./bin/img4 -i tmp1/DeviceTree.raw -o tmp2/Firmware/all_flash/DeviceTree.im4p -A -T rdtr
+cp -v tmp1/$KERNEL tmp2/$KERNEL
+if [[ $VERSION != 16.* ]]; then
+    # 17.0+ changed how APFS and bags are done to use enhanced APFS always when the DeviceTree advertises eAPFS capability.
+    # Which in short means means bags now get loaded by a persona assigned by usermanagerd, and because this requires AES seed bits, 
+    # immediately when it tries to unwrap or wrap the keys that need the AES seed bits, it causes:
+    # SEP Panic: skg/skgs because AES seed bits were disabled on DFU boots. Even without any passcode set ever.
+    # What this does is disable enhanced APFS capability in DeviceTree, so volumes + bags always take known good legacy path.
+    # Legacy path works if the device has never had a passcode set when booted from DFU, so a good fix.
+    # Preserves:
+    # Native keychain
+    # Pairing, Wallpaper, native activation.
+    # Native SEP besides the known issues. Of course do not set a passcode, as passcode sets will still cause SEP panic skg/skgs.
+    ./bin/img4 -i tmp1/Firmware/all_flash/$DEVICETREE -o work/DeviceTree.raw
+    ./bin/dtpatcher work/DeviceTree.raw work/DeviceTree.patch
+    ./bin/img4 -i work/DeviceTree.patch -o tmp2/Firmware/all_flash/$DEVICETREE -A -T dtre
 fi
 # ramdisk patching: use hdiutil on macOS, hfsplus on Linux
 if [[ $dist == 3 || $dist == 4 ]]; then
@@ -3424,6 +3423,9 @@ else
     elif [[ $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
         ramdisk_ipsw_url="https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-07636/DBDB5860-91CF-4757-B7BD-6402D4445AF2/iPad_64bit_TouchID_ASTC_17.1_21B74_Restore.ipsw"
         ramdisk_dmg="097-22998-092.dmg"
+    elif [[ $VERSION == 17.4* || $VERSION == 17.5* || $VERSION == 17.6* ]]; then
+        ramdisk_ipsw_url="https://updates.cdn-apple.com/2024WinterFCS/fullrestores/052-61449/211A56A4-2B9B-4054-A190-73227405F1C7/iPad_64bit_TouchID_ASTC_17.4_21E219_Restore.ipsw"
+        ramdisk_dmg="096-18092-354.dmg"
     else
         ramdisk_ipsw_url="https://updates.cdn-apple.com/2022FallFCS/fullrestores/012-65861/0A0400A0-2174-4D49-91B7-43FC9DE24272/iPhone10,3,iPhone10,6_16.0_20A362_Restore.ipsw"
         ramdisk_dmg="098-08863-001.dmg"
@@ -3553,9 +3555,9 @@ fi
 restore_ramdisk_dmg=$(find_dmg tmp1 smallest)
 restored="restored_external"
 if [[ $LATEST_VERSION == 18.* ]]; then
-    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 179000000)
+    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 177000000)
 elif [[ $LATEST_VERSION == 27.* ]]; then
-    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 246000000)
+    restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 242000000)
 elif [[ $LATEST_VERSION == 26.* ]]; then
     restore_ramdisk_dmg_18=$(find_dmg tmp2 largest 232784000)
 fi
@@ -4151,13 +4153,12 @@ elif [[ $VERSION == 16.* ]]; then
     read -p "Press enter to continue"
 elif [[ $VERSION == 17.* ]]; then
     if [[ $IDENTIFIER == iPad11,6 || $IDENTIFIER == iPad11,7 || $IDENTIFIER == iPad12* ]]; then
-        echo "Unsupported downgrade target, 17.x downgrades are not implemented fully for iPad 8 and 9"
+        echo "Unsupported downgrade target, 17.x downgrades are not implemented fully for iPad 8 and 9 yet."
         exit 1
     fi
-    echo "iOS 17.x support is really experimental."
-    echo "You may experience a ton of issues (including broken baseband on certain devices), as we have to patch things to get the device booted."
-    echo "Device will be unable to activate. Do not flood GitHub issues when your device cannot activate."
-    echo "You should only do this if you are researching or wanting to contribute fixing problems, this is not for the Average user."
+    echo "Haptic home button will not work."
+    echo "You cannot set a Passcode or use Touch ID because of BPR being enforced"
+    echo "Developer mode will also be enabled with this restore automatically, you do not need to manually enable it."
     read -p "Press enter to continue"
 elif [[ $VERSION == 18.* || $VERSION == 26.* || $VERSION == 27.* ]]; then
     echo "iOS 18-27 A12/A13 downgrades are not supported at the moment"
