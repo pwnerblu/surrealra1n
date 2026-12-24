@@ -1,9 +1,7 @@
-v2.3.1
+v2.3.2
 
 RELEASE NOTES:
 
-Updates, including:
+Some fixes particularly for EoL A12 iPhones, and also fixes for A13 when handling a 27.3.1 base IPSW.
 
-iPad mini 4, iPadOS 16.2 - 16.6.1 tether upgrading support. Wi-Fi only models. macOS only.
-
-Fix rotation on mini 4 iPadOS 16. Fix will only apply if the custom IPSW is remade.
+Add full iOS 17.0 - 17.6.1 tethered downgrade support for most devices except iPad 8 and iPad 9. Linux support for iOS 17 added too. Linux untested at the moment, please test whether or not iOS 17 downgrades reasonably work on Linux now.
