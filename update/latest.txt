@@ -1,7 +1,5 @@
-v2.3.2
+v2.4 beta
 
 RELEASE NOTES:
 
-Some fixes particularly for EoL A12 iPhones, and also fixes for A13 when handling a 27.3.1 base IPSW.
-
-Add full iOS 17.0 - 17.6.1 tethered downgrade support for most devices except iPad 8 and iPad 9. Linux support for iOS 17 added too. Linux untested at the moment, please test whether or not iOS 17 downgrades reasonably work on Linux now.
+Add experimental iPadOS 17.0 upgrade support for the iPad mini 4.
