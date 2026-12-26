@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3.2"
+CURRENT_VERSION="v2.4 beta"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -764,7 +764,7 @@ ipsw_selector(){
 
 echo "Checking for updates..."
 rm -rf update/latest.txt
-curl -L -o update/latest.txt https://github.com/pwnerblu/surrealra1n/raw/refs/heads/main/update/latest.txt
+curl -L -o update/latest.txt https://github.com/pwnerblu/surrealra1n/raw/refs/heads/development/update/latest.txt
 LATEST_VERSION=$(head -n 1 "update/latest.txt" | tr -d '\r\n')
 RELEASE_NOTES=$(awk '/^RELEASE NOTES:/{flag=1; next} flag' "update/latest.txt")
 
@@ -779,7 +779,7 @@ if [[ $LATEST_VERSION != $CURRENT_VERSION ]]; then
         rm -rf "updatefiles"
         mkdir updatefiles
         rm -rf "updatefiles/repo"
-        git clone --branch main https://github.com/pwnerblu/surrealra1n updatefiles/repo --recursive
+        git clone --branch development https://github.com/pwnerblu/surrealra1n updatefiles/repo --recursive
         if [[ ! -d updatefiles/repo ]]; then
             echo "Failed to clone repository."
             exit 1
@@ -863,12 +863,14 @@ elif [[ $dist == 3 ]]; then
     curl -L -o kerneldiff.c https://gist.githubusercontent.com/pwnerblu/46021f9d633d579bf9e950f66679e37c/raw/93fc81591cfb4b04b5fab13144f68d877a42769d/kerneldiff.c
     gcc kerneldiff.c -o bin/kerneldiff2
     rm -rf kerneldiff.c
-    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches
+    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches -b ios17-work
     gcc ipadmini4-ipados16-patches/pmuhax.c -o bin/pmupatcher
     gcc ipadmini4-ipados16-patches/sandboxpatcher.c -o bin/sbxpatcher
     gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
+    gcc ipadmini4-ipados16-patches/agxextractor17.c -o bin/agxextractor17
+    gcc ipadmini4-ipados16-patches/trustcachefix.c -o bin/trustcachefix
     gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
     gcc ipadmini4-ipados16-patches/locationdpatcher.c -o bin/locationdpatcher
     gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
@@ -1041,12 +1043,14 @@ elif [[ $dist == 4 ]]; then
     curl -L -o kerneldiff.c https://gist.githubusercontent.com/pwnerblu/46021f9d633d579bf9e950f66679e37c/raw/93fc81591cfb4b04b5fab13144f68d877a42769d/kerneldiff.c
     gcc kerneldiff.c -o bin/kerneldiff2
     rm -rf kerneldiff.c
-    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches
+    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches -b ios17-work
     gcc ipadmini4-ipados16-patches/pmuhax.c -o bin/pmupatcher
     gcc ipadmini4-ipados16-patches/sandboxpatcher.c -o bin/sbxpatcher
     gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
+    gcc ipadmini4-ipados16-patches/agxextractor17.c -o bin/agxextractor17
+    gcc ipadmini4-ipados16-patches/trustcachefix.c -o bin/trustcachefix
     gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
     gcc ipadmini4-ipados16-patches/locationdpatcher.c -o bin/locationdpatcher
     gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
@@ -3734,7 +3738,7 @@ fi
 sleep 5
 echo "Sending iBEC"
 ./bin/irecovery -f $bootdir/iBEC.img4
-if [[ $IDENTIFIER == iPad5* && $VERSION == 16.* ]]; then
+if [[ $IDENTIFIER == iPad5* && $VERSION == 16.* || $VERSION == 17.* ]]; then
     echo "Device should now boot"
     exit 0
 fi
@@ -5080,17 +5084,19 @@ if [[ $VERSION == 16.3.1 ]]; then
     restore_ramdisk_dmg="tmp2/096-07503-008.dmg"
 elif [[ $VERSION == 16.4* || $VERSION == 16.5* || $VERSION == 16.6* ]]; then
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 108000000)
+elif [[ $VERSION == 17.0* ]]; then
+    restore_ramdisk_dmg=$(find_dmg tmp2 largest 124000000)
 else
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 103000000)
 fi
-cryptex_os_dmg=$(find_dmg tmp2 largest 2900000000)
+cryptex_os_dmg=$(find_dmg tmp2 largest 3300000000)
 cryptex_app_dmg=$(find_dmg tmp2 smallest)
 rootfs_15_dmg=$(find_dmg tmp1 largest)
 rootfs_16_dmg=$(find_dmg tmp2 largest)
 rootfs_16_tv_dmg=$(find_dmg tmp3 largest)
 # Rootfs hax. Cryptex
 curl -L -o work/rootfs.dmg https://github.com/pwnerblu/extra-resources-ipad1/releases/download/1.0/template.dmg
-hdiutil resize -size 11500m work/rootfs.dmg
+hdiutil resize -size 13000m work/rootfs.dmg
 hdiutil attach $cryptex_os_dmg -mountpoint cryptexOS
 hdiutil attach $cryptex_app_dmg -mountpoint cryptexApp
 hdiutil attach $rootfs_16_dmg -mountpoint rootfs16base
@@ -5115,7 +5121,11 @@ sudo rm -rf rootfs16/System/Library/DriverExtensions/com.apple.DriverKit-AppleBC
 sudo cp -av rootfs15/usr/share/firmware/wifi rootfs16/usr/share/firmware
 # GPU accel fix.
 sudo cp -av rootfs16tv/System/Library/Extensions/AGXMetalA8.bundle rootfs16/System/Library/Extensions
-sudo ./bin/agxextractor rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+if [[ $VERSION == 16.* ]]; then
+    sudo ./bin/agxextractor rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+else
+    sudo ./bin/agxextractor17 rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+fi
 sudo ./bin/ldid -S rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
@@ -5148,6 +5158,18 @@ sudo codesign -s - -f --timestamp=none --identifier com.apple.xpc.launchd-compos
 plutil -insert 'com\.apple\.security\.iokit-user-client-class' -xml '<array><string>AppleMobileFileIntegrityUserClient</string></array>' work/ents.plist
 sudo ./bin/ldid -Icom.apple.lsd -Swork/ents.plist rootfs16/usr/libexec/lsd
 # I guess rootfs Hax done.
+if [[ $VERSION != 16.* ]]; then
+    # the 15.8 mini 4 jetsam limits block and starve services new in 17.x. use the J71b limits.
+    jetsam=rootfs16/System/Library/LaunchDaemons/com.apple.jetsamproperties
+    for board in J96 J97; do
+        sudo cp -v $jetsam.J71b.plist $jetsam.$board.plist
+        sudo chmod 644 $jetsam.$board.plist
+        sudo chown 0:0 $jetsam.$board.plist
+    done
+    # Some 17.x wallpapers will not load on mini 4 without this patch. Use mini 5 wallpapers when possible, as mini 5 has same screen size as the mini 4.
+    sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
+    sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/Lake~ipad.wallpaperCollection/Wallpapers/7560.Lake-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
+fi
 hdiutil detach rootfs16
 hdiutil detach rootfs15
 hdiutil detach rootfs16tv
@@ -5171,7 +5193,11 @@ hdiutil detach cryptexApp
 ./bin/apfs-tool work/ramdisk.raw add work/restored_patch usr/local/bin/restored_external
 ./bin/apfs-tool work/ramdisk.raw chmod 755 usr/local/bin/restored_external
 ./bin/img4 -i work/ramdisk.raw -o $restore_ramdisk_dmg_15 -A -T rdsk
-./bin/img4 -i tmp2/kernelcache.release.ipad6f -o work/kernel-ipad5.raw
+if [[ $VERSION == 16.* ]]; then
+    ./bin/img4 -i tmp2/kernelcache.release.ipad6f -o work/kernel-ipad5.raw
+else
+    ./bin/img4 -i tmp2/kernelcache.release.ipad7b -o work/kernel-ipad5.raw
+fi
 rm -rf tmp2
 rm -rf $rootfs_16_tv_dmg
 rm -rf $rootfs_15_dmg
@@ -5183,7 +5209,12 @@ rm -rf $rootfs_15_dmg
 ./bin/sbxpatcher work/kernel.patch work/kernel-ipad5.raw work/kernel.patch1a
 ./bin/mtkextpatcher work/kernel.patch1a work/kernel.patch2
 ./bin/wlanhashfix work/kernel.patch2 work/kernel-ipad.raw work/kernel.patch3
-./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
+if [[ $VERSION == 16.* ]]; then
+    ./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
+else
+    ./bin/trustcachefix work/kernel.patch3 work/kernel.patch3a
+    ./bin/KPlooshFinder work/kernel.patch3a work/kernel.patch4
+fi
 ./bin/img4tool -c work/kernel.im4p -t krnl --compression complzss work/kernel.patch4
 ./bin/img4 -i work/kernel.im4p -z -o work/kernel.final.compress
 cat work/kernel.final.compress work/extra.bin > work/kernel.final
@@ -5239,7 +5270,7 @@ fi
 echo "Here is the following known issues:"
 echo "1. Touch ID does not work"
 echo "2. Potentially other issues. Jailbreaking will not work either"
-echo "3. Camera is not fully working"
+echo "3. Camera is not fully working. On iPadOS 17 the camera does not work at all."
 read -p "Press enter to continue"
 dfu_helper
 pwn_device
@@ -5718,29 +5749,32 @@ fi
 clear
 echo "$INFO_TEXT"
 echo ""
-echo "iPad mini 4 iPadOS 16 is a tethered upgrade and has many broken device features."
+echo "iPad mini 4 iPadOS 16/17.0 is a tethered upgrade and has many broken device features."
 echo "Not recommended to do unless you know what you are doing! Not for end-users!"
 echo "If you are just looking to boot the device, use the Just Boot option instead."
-echo "After installing iPadOS 16, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
+echo "After installing iPadOS 16/17.0, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
 echo ""
 echo "Options:"
 echo ""
-echo "1. Select Target IPSW (iPad 5 16.x)"
+echo "1. Select Target IPSW (iPad 6 16.x/17.0)"
 echo "2. Select Base IPSW (iPad mini 4 $LATEST_VERSION)"
-echo "3. Select Donor IPSW (Apple TV 4 16.x)"
-echo "4. Install iPadOS 16"
+echo "3. Select Donor IPSW (Apple TV 4 16.x/17.0)"
+echo "4. Install iPadOS 16 / 17.0"
 echo "5. Back"
 read -p "Please input an option (1-4): " mini4_opts_16
 if [[ $mini4_opts_16 == 1 ]]; then
     override_because_mini4_16="1" # set this to 1.
     ipsw_selector target
-    if [[ $VERSION != 16.* ]]; then
-        echo "iPadOS 16 IPSW is required"
+    if [[ $VERSION != 16.* && $VERSION != 17.0 ]]; then
+        echo "iPadOS 16 or 17.0 IPSW is required"
         exit 1
     fi
     if [[ $VERSION == 16.7* ]]; then
         echo "iPadOS 16.7.x support has not been tested, so it is disabled."
         exit 1
+    elif [[ $VERSION == 17.0 ]]; then
+        echo "iPadOS 17.0 support is really experimental, it has a lot of issues."
+        read -p "Press enter to continue"
     fi
     opts_menu_mini4_ipados16
 elif [[ $mini4_opts_16 == 2 ]]; then
@@ -5936,14 +5970,14 @@ fi
 
 restore_utils(){
 
-#if [[ $outdated == 1 ]]; then
-#    echo "This surrealra1n beta has expired"
-#    echo "A newer beta is available. Please update to continue."
-#    echo "You will need to exit, re-run surrealra1n.sh, and when it prompts for an update, update surrealra1n."
-#    sleep 10
-#    main_menu
-#    return
-#fi
+if [[ $outdated == 1 ]]; then
+    echo "This surrealra1n beta has expired"
+    echo "A newer beta is available. Please update to continue."
+    echo "You will need to exit, re-run surrealra1n.sh, and when it prompts for an update, update surrealra1n."
+    sleep 10
+    main_menu
+    return
+fi
 
 if [[ $IDENTIFIER == NONE ]]; then
     main_menu
@@ -5961,7 +5995,7 @@ echo "3. Restore to 10.3.3 untethered (some A7 devices only)"
 echo "4. Just Boot"
 if [[ $IDENTIFIER == iPad5,1 ]]; then
     # add special option
-    echo "5. Install iPadOS 16"
+    echo "5. Install iPadOS 16 / 17.0"
     echo "6. Back"
     read -p "Please input an option (1-6): " restore_options
 elif [[ $IDENTIFIER == iPod7,1 ]]; then
@@ -6316,7 +6350,7 @@ echo ""
 echo "1. Downgrade Options"
 echo "2. Misc Utilities"
 echo "3. surrealSSHRD (A12/A13)"
-echo "4. Switch to development branch"
+echo "4. Switch to main branch"
 echo "5. Exit"
 read -p "Please input an option (1-5): " option
 if [[ $option == 1 ]]; then
@@ -6326,7 +6360,7 @@ elif [[ $option == 2 ]]; then
 elif [[ $option == 3 ]]; then
     sshrd_a12
 elif [[ $option == 4 ]]; then
-    switch_to_development
+    switch_to_main
 elif [[ $option == 5 ]]; then
     echo "surrealra1n is exiting"
     exit 0
