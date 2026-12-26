@@ -1,6 +1,5 @@
-v2.3 RC 2
+v2.4 beta
 
 RELEASE NOTES:
 
-Disable iOS 13-15 downgrade support on A13 because for some reason it causes iBoot panics on 27.3's base IPSW.
-Will find a fix eventually, but do not beg for an ETA.
+Add experimental iPadOS 17.0 upgrade support for the iPad mini 4.
