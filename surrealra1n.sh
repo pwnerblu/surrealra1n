@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3.3"
+CURRENT_VERSION="v2.3.4"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -3369,6 +3369,11 @@ else
         rd_tool="./bin/apfs-tool"
         rd_mode="755"
     fi
+    if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
+        libname="libimg4"
+    else
+        libname="libimage4"
+    fi
     if [[ -n $rd_tool ]]; then
         $rd_tool work/ramdisk.raw extract usr/sbin/asr work/asr
         ./bin/asr64_patcher work/asr work/asr_patched
@@ -3378,16 +3383,16 @@ else
         $rd_tool work/ramdisk.raw add work/asr_patched usr/sbin/asr
         $rd_tool work/ramdisk.raw chmod $rd_mode usr/sbin/asr
         #
-        $rd_tool work/ramdisk.raw extract usr/lib/libimg4.dylib work/libimg4.dylib
+        $rd_tool work/ramdisk.raw extract usr/lib/$libname.dylib work/libimg4.dylib
         if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
             ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
         else
             ./bin/Kernel64Patcher3 work/libimg4.dylib work/libimg4.patch -we
         fi
         ./bin/ldid -Swork/ents.plist work/libimg4.patch
-        $rd_tool work/ramdisk.raw rm usr/lib/libimg4.dylib
-        $rd_tool work/ramdisk.raw add work/libimg4.patch usr/lib/libimg4.dylib
-        $rd_tool work/ramdisk.raw chmod $rd_mode usr/lib/libimg4.dylib
+        $rd_tool work/ramdisk.raw rm usr/lib/$libname.dylib
+        $rd_tool work/ramdisk.raw add work/libimg4.patch usr/lib/$libname.dylib
+        $rd_tool work/ramdisk.raw chmod $rd_mode usr/lib/$libname.dylib
     elif [[ $ramdisk_fs == "APFS" ]]; then
         # DEPRECATED: linux-apfs-rw (only with --legacy-apfs-handling)
         echo "WARNING: Using DEPRECATED linux-apfs-rw to patch the restore ramdisk."
@@ -3402,16 +3407,16 @@ else
         cp -v work/asr_patched work/rdmnt/usr/sbin/asr
         chmod 755 work/rdmnt/usr/sbin/asr
         #
-        cp -v work/rdmnt/usr/lib/libimg4.dylib work/libimg4.dylib
+        cp -v work/rdmnt/usr/lib/$libname.dylib work/libimg4.dylib
         if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
             ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
         else
             ./bin/Kernel64Patcher3 work/libimg4.dylib work/libimg4.patch -we
         fi
         ./bin/ldid -Swork/ents.plist work/libimg4.patch
-        rm -rf work/rdmnt/usr/lib/libimg4.dylib
-        cp -v work/libimg4.patch work/rdmnt/usr/lib/libimg4.dylib
-        chmod 755 work/rdmnt/usr/lib/libimg4.dylib
+        rm -rf work/rdmnt/usr/lib/$libname.dylib
+        cp -v work/libimg4.patch work/rdmnt/usr/lib/$libname.dylib
+        chmod 755 work/rdmnt/usr/lib/$libname.dylib
     else
         echo "[!] Unrecognized filesystem in restore ramdisk ($restore_ramdisk_dmg)."
         echo "    Expected an HFS+ (iOS 16.0.x) or APFS (iOS 16.1+) filesystem. Aborting for safety."
