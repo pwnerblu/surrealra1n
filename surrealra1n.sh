@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.3.2"
+CURRENT_VERSION="v2.3.3"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -3379,7 +3379,11 @@ else
         $rd_tool work/ramdisk.raw chmod $rd_mode usr/sbin/asr
         #
         $rd_tool work/ramdisk.raw extract usr/lib/libimg4.dylib work/libimg4.dylib
-        ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
+            ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        else
+            ./bin/Kernel64Patcher3 work/libimg4.dylib work/libimg4.patch -we
+        fi
         ./bin/ldid -Swork/ents.plist work/libimg4.patch
         $rd_tool work/ramdisk.raw rm usr/lib/libimg4.dylib
         $rd_tool work/ramdisk.raw add work/libimg4.patch usr/lib/libimg4.dylib
@@ -3399,7 +3403,11 @@ else
         chmod 755 work/rdmnt/usr/sbin/asr
         #
         cp -v work/rdmnt/usr/lib/libimg4.dylib work/libimg4.dylib
-        ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
+            ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        else
+            ./bin/Kernel64Patcher3 work/libimg4.dylib work/libimg4.patch -we
+        fi
         ./bin/ldid -Swork/ents.plist work/libimg4.patch
         rm -rf work/rdmnt/usr/lib/libimg4.dylib
         cp -v work/libimg4.patch work/rdmnt/usr/lib/libimg4.dylib
