@@ -4437,6 +4437,17 @@ rm -rf "work"
 
 }
 
+det_sep_bridge(){
+
+if [[ ( $VERSION == 7.0 && ( $IDENTIFIER == iPhone6,1 || $IDENTIFIER == iPhone6,2 ) ) ||
+   ( $VERSION == 7.0.6 && ( $IDENTIFIER == iPhone6,1 || $IDENTIFIER == iPhone6,2 || $IDENTIFIER == iPad4,1 || $IDENTIFIER == iPad4,2 || $IDENTIFIER == iPad4,4 || $IDENTIFIER == iPad4,5 ) ) ]]; then
+    sep_bridge_use=1
+else
+    sep_bridge_use=0
+fi
+
+}
+
 prepare_seprmvr64_ipsw_legacy(){
 
 if [[ $VERSION == 7.* ]]; then
@@ -4472,11 +4483,7 @@ else
     ECID_DEC="$ECID"
 fi
 
-if [[ $IDENTIFIER == iPhone6,1 && $VERSION == 7.0 ]]; then
-    sep_bridge_use=1
-else
-    sep_bridge_use=0
-fi
+det_sep_bridge
 
 mkdir -p noseprestore/$IDENTIFIER/$VERSION
 IBSS_KEY=$(grep "ibss-$VERSION:" "$KEY_FILE" | cut -d':' -f2 | xargs)
@@ -4624,7 +4631,30 @@ rm -rf "tmp2"
 
 }
 
+# irecovery cannot finish an upload whose size is a multiple of 512 (iBoot then reports
+# "filesize variable invalid"). The iPad Air DeviceTree is exactly 93184 bytes, so lengthen
+# the IM4P description by one byte in that case.
+patch_img4_upload_size(){
+
+if [[ $(( $(stat -f %z "$1" 2>/dev/null || stat -c %s "$1") % 512 )) == 0 ]]; then
+    perl -0777 -pi -e 'my $j=index($_,"\x16\x07Unknown"); if ($j>=0) { my $p=index($_,"IMG4")+4; my $o=unpack("N","\0".substr($_,2,3)); my $l=unpack("N","\0".substr($_,$p+2,3)); substr($_,2,3)=substr(pack("N",$o+1),1,3); substr($_,$p+2,3)=substr(pack("N",$l+1),1,3); substr($_,$j,9)="\x16\x08Unknown1"; }' "$1"
+fi
+
+}
+
+# The iPad mini 2 / Air DeviceTree reserves 2 MB for the SEP, which is too small for the
+# 12.5.8 SEP firmware (iPhone 5s reserves 6 MB). Without this the SEP never boots.
+patch_dt_sep_size(){
+
+if [[ $sep_bridge_use == 1 && $IDENTIFIER == iPad4* ]]; then
+    perl -0777 -pi -e 's/(sep-size\0{24}\x04\0\0\0)\x00\x00\x20\x00/$1\x00\x00\x60\x00/' "$1"
+fi
+
+}
+
 prepare_boot_files_seprmvr64(){
+
+det_sep_bridge
 
 if [[ $VERSION == 7.* ]]; then
     IBSS_2="$IBSS7"
@@ -4652,6 +4682,11 @@ unzip -j "$IPSW_PATH" "$KERNEL10" -d work
 ./bin/img4 -i work/$IBSS_2 -o work/iBSS.raw -k $IBSS_KEY
 ./bin/img4 -i work/$IBEC_2 -o work/iBEC.raw -k $IBEC_KEY
 ./bin/img4 -i work/$DEVICETREE -o work/DeviceTree.im4p -k $DTRE_KEY -D
+if [[ $sep_bridge_use == 1 && $IDENTIFIER == iPad4* ]]; then
+    ./bin/img4 -i work/$DEVICETREE -o work/DeviceTree.raw -k $DTRE_KEY
+    patch_dt_sep_size work/DeviceTree.raw
+    ./bin/img4 -i work/DeviceTree.raw -o work/DeviceTree.im4p -A -T rdtr
+fi
 ./bin/img4 -i work/$KERNEL10 -o work/kernel.raw -k $KRNL_KEY
 ./bin/img4 -i work/$KERNEL10 -o work/kernel.im4p -k $KRNL_KEY -D
 ./bin/$ibootpatcher work/iBSS.raw work/iBSS.patch
@@ -4659,7 +4694,8 @@ unzip -j "$IPSW_PATH" "$KERNEL10" -d work
 ./bin/img4 -i work/iBSS.patch -o $bootdir/iBSS.img4 -A -T ibss -M $im4m
 ./bin/img4 -i work/iBEC.patch -o $bootdir/iBEC.img4 -A -T ibec -M $im4m
 ./bin/img4 -i work/DeviceTree.im4p -o $bootdir/DeviceTree.img4 -T rdtr -M $im4m
-if [[ $VERSION == 7.0 && $IDENTIFIER == iPhone6,1 ]]; then
+patch_img4_upload_size $bootdir/DeviceTree.img4
+if [[ $sep_bridge_use == 1 ]]; then
     ./bin/sepbridge patch kernel work/kernel.raw work/kernel.patch
 elif [[ $VERSION == 7.* ]]; then
     ./bin/Kernel64Patcher2 work/kernel.raw work/kernel.patch -u 7 -m 7 -e 7 -f 7 -k
@@ -4668,12 +4704,16 @@ elif [[ $VERSION == 8.* ]]; then
 else
     ./bin/Kernel64Patcher2 work/kernel.raw work/kernel.patch -u 9 -f 9 -k -v
 fi
-if [[ $VERSION == 7.0 && $IDENTIFIER == iPhone6,1 ]]; then
+if [[ $sep_bridge_use == 1 ]]; then
     ./bin/kerneldiff2 work/kernel.raw work/kernel.patch work/kernel.diff
 else
     ./bin/kerneldiff work/kernel.raw work/kernel.patch work/kernel.diff
 fi
-./bin/img4 -i work/kernel.im4p -o $bootdir/Kernelcache.img4 -T rkrn -P work/kernel.diff -J -M $im4m || true
+if [[ $VERSION == 7.0.6 && $sep_bridge_use == 1 ]]; then
+    ./bin/img4 -i work/kernel.im4p -o $bootdir/Kernelcache.img4 -T rkrn -P work/kernel.diff -M $im4m || exit 1
+else
+    ./bin/img4 -i work/kernel.im4p -o $bootdir/Kernelcache.img4 -T rkrn -P work/kernel.diff -J -M $im4m || true
+fi
 rm -rf "work"
 echo "Boot files have been created successfully! You may now boot, assuming the restore has succeeded."
 
@@ -4798,6 +4838,7 @@ other_device(){
 ./bin/img4 -i tmp1/iBSS.patch -o tmp2/Firmware/dfu/$IBSS -A -T ibss
 ./bin/img4 -i tmp1/iBEC.patch -o tmp2/Firmware/dfu/$IBEC -A -T ibec
 ./bin/img4 -i tmp1/Firmware/all_flash/$ALLFLASH/$DEVICETREE -o tmp1/DeviceTree.raw -k $DTRE_KEY
+patch_dt_sep_size tmp1/DeviceTree.raw
 if [[ $sep_bridge_use == 1 ]]; then
     # No thank you.
     echo "Content-protection patch? Not needed!"
@@ -4807,7 +4848,7 @@ fi
 ./bin/img4 -i tmp1/DeviceTree.raw -o tmp2/Firmware/all_flash/$DEVICETREE -A -T rdtr
 ./bin/img4 -i tmp1/$KERNEL10 -o tmp1/kernel.raw -k $KRNL_KEY
 ./bin/img4 -i tmp1/$KERNEL10 -o tmp1/kernel.im4p -k $KRNL_KEY -D
-if [[ $VERSION == 7.0 && $IDENTIFIER == iPhone6,1 ]]; then
+if [[ $sep_bridge_use == 1 ]]; then
     ./bin/sepbridge patch restore-kernel tmp1/kernel.raw tmp1/kernel.patch
 elif [[ $VERSION == 7.* ]]; then
     ./bin/Kernel64Patcher2 tmp1/kernel.raw tmp1/kernel.patch -u 7 -m 7 -e 7 -f 7 -k
@@ -4816,8 +4857,13 @@ elif [[ $VERSION == 8.* ]]; then
 else
     ./bin/Kernel64Patcher2 tmp1/kernel.raw tmp1/kernel.patch -u 9 -f 9 -k -v
 fi
-./bin/kerneldiff tmp1/kernel.raw tmp1/kernel.patch tmp1/kernel.diff
-./bin/img4 -i tmp1/kernel.im4p -o tmp2/$KERNEL -T rkrn -P tmp1/kernel.diff -J || true
+if [[ $VERSION == 7.0.6 && $sep_bridge_use == 1 ]]; then
+    ./bin/kerneldiff2 tmp1/kernel.raw tmp1/kernel.patch tmp1/kernel.diff || exit 1
+    ./bin/img4 -i tmp1/kernel.im4p -o tmp2/$KERNEL -T rkrn -P tmp1/kernel.diff || exit 1
+else
+    ./bin/kerneldiff tmp1/kernel.raw tmp1/kernel.patch tmp1/kernel.diff
+    ./bin/img4 -i tmp1/kernel.im4p -o tmp2/$KERNEL -T rkrn -P tmp1/kernel.diff -J || true
+fi
 ./bin/img4 -i $smallest_dmg -o tmp1/ramdisk.raw -k $RDSK_KEY
 ./bin/hfsplus tmp1/ramdisk.raw grow 40000000
 ./bin/hfsplus tmp1/ramdisk.raw extract usr/sbin/asr tmp1/asr
@@ -4965,8 +5011,9 @@ if [[ ! -f "$IPSW_PATH_LATEST" ]]; then
     exit 1
 fi
 
-if [[ $IDENTIFIER == iPhone6,1 && $VERSION == 7.0 ]]; then
-    echo "Everything SEP-related should work as we use SEP bridge here."
+if [[ ( $VERSION == 7.0 && ( $IDENTIFIER == iPhone6,1 || $IDENTIFIER == iPhone6,2 ) ) ||
+      ( $VERSION == 7.0.6 && ( $IDENTIFIER == iPhone6,1 || $IDENTIFIER == iPhone6,2 || $IDENTIFIER == iPad4,1 || $IDENTIFIER == iPad4,2 || $IDENTIFIER == iPad4,4 || $IDENTIFIER == iPad4,5 ) ) ]]; then
+    echo "Using SEP bridge for $IDENTIFIER on iOS $VERSION."
     echo "Battery life may be affected on iOS 7/8, because we use a workaround there to make deep sleep panics not occur"
 else
     echo "Here is the following things that may happen on seprmvr64 restore:"
@@ -5030,6 +5077,7 @@ else
     fi
 fi
 
+det_sep_bridge
 if [[ $IDENTIFIER == iPad5,2 || $IDENTIFIER == iPhone7* ]]; then
     do_special_restore_seprmvr64
 else
