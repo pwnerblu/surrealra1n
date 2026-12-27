@@ -1,4 +1,4 @@
-/* SEP bridge by Dethrider, v0.0.1-beta1.*/
+/* SEP bridge by Dethrider, v0.0.1-beta2.*/
 
 /* OK, I USED AI HERE TO RECALCULATE BYTES, BECAUSE I HAVE 0 EXPERTISE IN ASSEMBLY. IT WOULD TAKE ME FOREVER TO DO THAT IF I CALCULATE IT MANUALLY.
  ALL THE REMAINING RESEARCHES, REVERSING ETC. HAS BEEN DONE IN 90% MANUALLY. FIRST ATTEMPT TO DO THAT TOOK ME 7 MONTHS.
@@ -195,6 +195,1309 @@ static void patch_table(struct image* image, size_t at, const void* expected,
     fail("component table does not match 11A466");
   write_bytes(image, at, replacement, new_length);
 }
+
+/*
+ * iOS 7.0.6 (11B651) support.
+ *
+ * Kernel layout differs from 7.0: SEP kexts moved by +0x2000, AppleMesaSEPDriver
+ * changed. Kernelcache is identified by SHA-256. The functions below register
+ * their bytes by name instead of writing them directly; the tables give the
+ * real address and code length for each one.
+ *
+ * Touch ID needs 3 more fixes on 7.0.6, done by apply_touch_id_fixes().
+ */
+struct kernel_write {
+  const char* name;
+  uint64_t old_addr, new_addr;
+  unsigned words;      /* total 32-bit words of this handler or hook */
+  unsigned code_words; /* leading words that are instructions, not data */
+  unsigned flags; /* 1: a 32-bit kernel pointer, 2: a relative pointer table */
+  const unsigned short* extra; /* later words that are code as well */
+  unsigned n_extra;
+};
+struct address_map {
+  uint64_t from, to, size;
+};
+struct instruction_fix {
+  uint64_t address;
+  uint32_t expected, replacement;
+};
+struct kernel_layout {
+  const struct kernel_write* writes;
+  size_t n_writes;
+  const struct address_map *symbols, *kexts, *mesa_targets, *mesa_sections;
+  size_t n_symbols, n_kexts, n_mesa_targets, n_mesa_sections;
+  /* [start, end) of the Mesa __text that 7.0.6 changed, or NULL. */
+  const uint64_t* mesa_text;
+  /* The hook whose stock bytes must still be the Mesa stub, if any. */
+  const char* stub_name;
+  /* Devices with a fingerprint sensor get the Touch ID fixes as well. */
+  int touch_id;
+};
+
+#define IOS706_MAX_WRITES 160
+#define IOS706_MAX_HANDLERS 256
+#define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
+
+// clang-format off
+/* Where every handler and hook of the kernel profile goes in 7.0.6. */
+static const unsigned short ios706_mesa_hooks_code_4_extra[] = {49, 50, 51, 52};
+static const struct kernel_write ios706_kernel_writes[] = {
+    {"mesa_enrollment_code_1",      0xffffff800072e500ULL, 0xffffff800072f500ULL, 448, 363, 0, NULL, 0},
+
+    {"mesa_policy_code_1",          0xffffff8000731500ULL, 0xffffff8000732500ULL, 211, 197, 0, NULL, 0},
+
+    {"mesa_calibration_code_1",     0xffffff800074b500ULL, 0xffffff800074c500ULL,  87,  77, 0, NULL, 0},
+
+    {"mesa_capture_code_1",         0xffffff8000765500ULL, 0xffffff8000766500ULL, 619, 593, 0, NULL, 0},
+
+    {"kernel_compatibility_hook_1", 0xffffff800077f2c4ULL, 0xffffff80007802c4ULL,   1,   1, 0, NULL, 0},
+
+    {"sep_rpc_gates_code_1",        0xffffff8000797500ULL, 0xffffff8000f4c500ULL, 969, 798, 0, NULL, 0},
+
+    {"mesa_results_code_1",         0xffffff80007b7500ULL, 0xffffff80007b8500ULL, 463, 451, 0, NULL, 0},
+
+    {"mesa_identities_code_1",      0xffffff80007e6500ULL, 0xffffff80007e7500ULL, 573, 521, 0, NULL, 0},
+
+    {"pin_backoff_code_1",          0xffffff80007f2500ULL, 0xffffff80007f3500ULL,  55,  45, 0, NULL, 0},
+    {"pin_backoff_code_2",          0xffffff80007f2600ULL, 0xffffff80007f3600ULL,   6,   6, 0, NULL, 0},
+    {"pin_backoff_code_3",          0xffffff80007f2700ULL, 0xffffff80007f3700ULL,   2,   2, 0, NULL, 0},
+
+    {"sep_keybag_storage_code_1",   0xffffff8000866500ULL, 0xffffff8000867500ULL, 913, 891, 0, NULL, 0},
+
+    {"mesa_storage_code_1",         0xffffff8000896500ULL, 0xffffff8000897500ULL, 554, 492, 0, NULL, 0},
+
+    {"sep_keybag_codec_code_1",     0xffffff80009d6480ULL, 0xffffff80009d7480ULL, 838, 766, 0, NULL, 0},
+
+    {"sep_channels_code_1",         0xffffff8000d5c800ULL, 0xffffff8000d5e800ULL,  34,  16, 0, NULL, 0},
+    {"sep_channels_code_2",         0xffffff8000d5ca00ULL, 0xffffff8000d5ea00ULL,  21,  21, 0, NULL, 0},
+    {"sep_channels_code_3",         0xffffff8000d5cb00ULL, 0xffffff8000d5eb00ULL,  34,  34, 0, NULL, 0},
+    {"sep_channels_code_4",         0xffffff8000d5cc00ULL, 0xffffff8000d5ec00ULL,  31,  31, 0, NULL, 0},
+    {"sep_channels_code_5",         0xffffff8000d5cd00ULL, 0xffffff8000d5ed00ULL,   5,   0, 0, NULL, 0},
+    {"sep_channels_code_6",         0xffffff8000d5cd40ULL, 0xffffff8000d5ed40ULL,  34,  34, 0, NULL, 0},
+    {"sep_channels_code_7",         0xffffff8000d5ce00ULL, 0xffffff8000d5ee00ULL,   5,   5, 0, NULL, 0},
+    {"sep_channels_code_8",         0xffffff8000d5ce40ULL, 0xffffff8000d5ee40ULL,  50,  50, 0, NULL, 0},
+    {"sep_channels_code_9",         0xffffff8000d5cf20ULL, 0xffffff8000d5ef20ULL,  10,   0, 0, NULL, 0},
+    {"sep_channels_code_10",        0xffffff8000d5cf60ULL, 0xffffff8000d5ef60ULL,   8,   0, 0, NULL, 0},
+
+    {"sep_channels_hook_11",        0xffffff8000d5ded8ULL, 0xffffff8000d5fed8ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_12",        0xffffff8000d5df10ULL, 0xffffff8000d5ff10ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_13",        0xffffff8000d5e0d4ULL, 0xffffff8000d600d4ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_14",        0xffffff8000d62854ULL, 0xffffff8000d64854ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_15",        0xffffff8000d628c0ULL, 0xffffff8000d648c0ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_16",        0xffffff8000d64accULL, 0xffffff8000d66accULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",        0xffffff8000d64b84ULL, 0xffffff8000d66b84ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_16",        0xffffff8000d64bbcULL, 0xffffff8000d66bbcULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",        0xffffff8000d64c74ULL, 0xffffff8000d66c74ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_16",        0xffffff8000d65710ULL, 0xffffff8000d67710ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_21",        0xffffff8000d657c4ULL, 0xffffff8000d677c4ULL,   3,   3, 0, NULL, 0},
+    {"sep_channels_hook_16",        0xffffff8000d65800ULL, 0xffffff8000d67800ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",        0xffffff8000d658b8ULL, 0xffffff8000d678b8ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_24",        0xffffff8000d65930ULL, 0xffffff8000d67930ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_25",        0xffffff8000d65d74ULL, 0xffffff8000d67d74ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_26",        0xffffff8000d65e30ULL, 0xffffff8000d67e30ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_27",        0xffffff8000d677f4ULL, 0xffffff8000d697f4ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_28",        0xffffff8000d67844ULL, 0xffffff8000d69844ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_29",        0xffffff8000d686d4ULL, 0xffffff8000d6a6d4ULL,   3,   3, 0, NULL, 0},
+
+    {"mesa_hooks_hook_1",           0xffffff8000d863a8ULL, 0xffffff8000d883a8ULL,   1,   1, 0, NULL, 0},
+
+    {"mesa_hooks_code_2",           0xffffff8000d86500ULL, 0xffffff8000d88500ULL,  31,  31, 0, NULL, 0},
+    {"mesa_hooks_code_3",           0xffffff8000d86600ULL, 0xffffff8000d88600ULL,  31,  31, 0, NULL, 0},
+    {"mesa_hooks_code_4",           0xffffff8000d86700ULL, 0xffffff8000d88700ULL,  53,  41, 0, ios706_mesa_hooks_code_4_extra, 4},
+    {"mesa_hooks_code_5",           0xffffff8000d86800ULL, 0xffffff8000d88800ULL,  31,  31, 0, NULL, 0},
+    {"mesa_hooks_code_6",           0xffffff8000d86900ULL, 0xffffff8000d88900ULL,   5,   0, 0, NULL, 0},
+    {"mesa_hooks_code_7",           0xffffff8000d86980ULL, 0xffffff8000d88980ULL,   7,   0, 0, NULL, 0},
+    {"mesa_hooks_code_8",           0xffffff8000d86a00ULL, 0xffffff8000d88a00ULL,   8,   0, 0, NULL, 0},
+    {"mesa_hooks_code_9",           0xffffff8000d86a80ULL, 0xffffff8000d88a80ULL,   6,   0, 0, NULL, 0},
+    {"mesa_hooks_code_10",          0xffffff8000d86b00ULL, 0xffffff8000d74800ULL, 235, 217, 0, NULL, 0},
+
+    {"mesa_hooks_hook_11",          0xffffff8000d871e4ULL, 0xffffff8000d88f04ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_12",          0xffffff8000d88bf0ULL, 0xffffff8000d8b468ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_13",          0xffffff8000d88c20ULL, 0xffffff8000d8b498ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_14",          0xffffff8000d88cacULL, 0xffffff8000d8b528ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_15",          0xffffff8000d88e44ULL, 0xffffff8000d8b6c0ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_16",          0xffffff8000d88e58ULL, 0xffffff8000d8b6d4ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_17",          0xffffff8000d8926cULL, 0xffffff8000d8bae8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_18",          0xffffff8000d898d4ULL, 0xffffff8000d8c1e4ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_19",          0xffffff8000d89924ULL, 0xffffff8000d8c234ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_20",          0xffffff8000d89ca8ULL, 0xffffff8000d8c5e8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_21",          0xffffff8000d89f8cULL, 0xffffff8000d8c92cULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_22",          0xffffff8000d8a784ULL, 0xffffff8000d8d124ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_22",          0xffffff8000d8a968ULL, 0xffffff8000d8d308ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_24",          0xffffff8000d8ad48ULL, 0xffffff8000d8d6e8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_22",          0xffffff8000d8cafcULL, 0xffffff8000d8f2e8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_26",          0xffffff8000d8cbe4ULL, 0xffffff8000d8f3a8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_27",          0xffffff8000d8cbf8ULL, 0xffffff8000d8f3bcULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_28",          0xffffff8000d8cc0cULL, 0xffffff8000d8f3d0ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_29",          0xffffff8000d8d300ULL, 0xffffff8000d8faa0ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_30",          0xffffff8000d8d338ULL, 0xffffff8000d8fad8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_31",          0xffffff8000d8d4d4ULL, 0xffffff8000d8fca4ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_32",          0xffffff8000d8d554ULL, 0xffffff8000d8fd24ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_33",          0xffffff8000d8d5a4ULL, 0xffffff8000d8fd74ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_34",          0xffffff8000d8d5c0ULL, 0xffffff8000d8fd90ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_35",          0xffffff8000d8d5e0ULL, 0xffffff8000d8fdb0ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_36",          0xffffff8000d8d61cULL, 0xffffff8000d8fdecULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_37",          0xffffff8000d8d67cULL, 0xffffff8000d8fe4cULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_38",          0xffffff8000d8d6d4ULL, 0xffffff8000d8fea4ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_39",          0xffffff8000d8d734ULL, 0xffffff8000d8ff04ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_40",          0xffffff8000d8d754ULL, 0xffffff8000d8ff24ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_41",          0xffffff8000d8dc04ULL, 0xffffff8000d90480ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_22",          0xffffff8000d8e89cULL, 0xffffff8000d8da88ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_43",          0xffffff8000d8f284ULL, 0xffffff8000d91898ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_44",          0xffffff8000d8f7d4ULL, 0xffffff8000d91de8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_45",          0xffffff8000d8fb0cULL, 0xffffff8000d92120ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_46",          0xffffff8000d8fb68ULL, 0xffffff8000d9217cULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_47",          0xffffff8000d8fbbcULL, 0xffffff8000d921d0ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_48",          0xffffff8000d900ccULL, 0xffffff8000d926e0ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_49",          0xffffff8000d90144ULL, 0xffffff8000d92758ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_50",          0xffffff8000d90414ULL, 0xffffff8000d92a28ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_51",          0xffffff8000d91510ULL, 0xffffff8000d93a88ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_52",          0xffffff8000d91530ULL, 0xffffff8000d93aa8ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_53",          0xffffff8000d924c8ULL, 0xffffff8000d94410ULL,   1,   1, 0, NULL, 0},
+    {"mesa_hooks_hook_54",          0xffffff8000d92910ULL, 0xffffff8000d94770ULL,   3,   3, 0, NULL, 0},
+    {"mesa_hooks_hook_55",          0xffffff8000d95130ULL, 0xffffff8000d97130ULL,   1,   0, 1, NULL, 0},
+
+    {"sep_keybag_hooks_code_1",     0xffffff8000dbe500ULL, 0xffffff8000dc0500ULL, 338, 338, 0, NULL, 0},
+    {"sep_keybag_hooks_code_2",     0xffffff8000dbeaa0ULL, 0xffffff8000dc0aa0ULL,   4,   4, 0, NULL, 0},
+    {"sep_keybag_hooks_code_3",     0xffffff8000dbeb80ULL, 0xffffff8000dc0b80ULL,  39,  39, 0, NULL, 0},
+    {"sep_keybag_hooks_code_4",     0xffffff8000dbecc0ULL, 0xffffff8000dc0cc0ULL,  12,   1, 0, NULL, 0},
+
+    {"sep_keybag_hooks_hook_5",     0xffffff8000dbfcf0ULL, 0xffffff8000dc1cf0ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_6",     0xffffff8000dc0bd4ULL, 0xffffff8000dc2bd4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_7",     0xffffff8000dc0fd4ULL, 0xffffff8000dc2fd4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_8",     0xffffff8000dc1178ULL, 0xffffff8000dc3178ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_9",     0xffffff8000dc125cULL, 0xffffff8000dc325cULL,   2,   2, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_10",    0xffffff8000dc12bcULL, 0xffffff8000dc32bcULL,   2,   2, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_11",    0xffffff8000dc12d4ULL, 0xffffff8000dc32d4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_12",    0xffffff8000dc12f0ULL, 0xffffff8000dc32f0ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_13",    0xffffff8000dc1358ULL, 0xffffff8000dc3358ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_14",    0xffffff8000dc13c8ULL, 0xffffff8000dc33c8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_15",    0xffffff8000dc1414ULL, 0xffffff8000dc3414ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_16",    0xffffff8000dc1680ULL, 0xffffff8000dc3680ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_17",    0xffffff8000dc18a8ULL, 0xffffff8000dc38a8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_18",    0xffffff8000dc3fe8ULL, 0xffffff8000dc5fe8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_19",    0xffffff8000dc75a8ULL, 0xffffff8000dc95a8ULL,   3,   3, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_20",    0xffffff8000dc91b8ULL, 0xffffff8000dcb1b8ULL,   1,   0, 1, NULL, 0},
+
+    {"sep_keybag_messages_code_1",  0xffffff8000e55550ULL, 0xffffff8000e57550ULL, 359, 359, 0, NULL, 0},
+    {"sep_keybag_messages_code_2",  0xffffff8000e55ba0ULL, 0xffffff8000e57ba0ULL,  16,   0, 2, NULL, 0},
+    {"sep_keybag_messages_code_3",  0xffffff8000e55bf0ULL, 0xffffff8000e57bf0ULL, 206, 171, 0, NULL, 0},
+};
+static const struct address_map ios706_kernel_symbols[] = {
+    {0xffffff80002d6b18ULL, 0xffffff80002d6e90ULL, 0},
+    {0xffffff800026e254ULL, 0xffffff800026e300ULL, 0},
+    {0xffffff800026e1d8ULL, 0xffffff800026e284ULL, 0},
+    {0xffffff800026e798ULL, 0xffffff800026e844ULL, 0},
+    {0xffffff800027ac80ULL, 0xffffff800027ad2cULL, 0},
+    {0xffffff800026bc28ULL, 0xffffff800026bcd4ULL, 0},
+    {0xffffff800026bcacULL, 0xffffff800026bd58ULL, 0},
+    {0xffffff800020a0a4ULL, 0xffffff8000209cfcULL, 0},
+    {0xffffff8000227b40ULL, 0xffffff8000227ae0ULL, 0},
+};
+static const struct address_map ios706_kernel_kexts[] = {  /* start, new start, size */
+    {0xffffff80007f2000ULL, 0xffffff80007f3000ULL, 0x4b000ULL},  /* com.apple.driver.AppleARMPlatform */
+    {0xffffff8000e55000ULL, 0xffffff8000e57000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000d86000ULL, 0xffffff8000d88000ULL, 0x11000ULL},  /* com.apple.driver.AppleMesaSEPDriver */
+    {0xffffff8000dbe000ULL, 0xffffff8000dc0000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000d5e000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff800074b000ULL, 0xffffff800074c000ULL, 0xf000ULL},  /* com.apple.driver.DiskImages */
+    {0xffffff80007b7000ULL, 0xffffff80007b8000ULL, 0x2f000ULL},  /* com.apple.iokit.IOHIDFamily */
+    {0xffffff8000896000ULL, 0xffffff8000897000ULL, 0x18000ULL},  /* com.apple.iokit.IOMikeyBusFamily */
+    {0xffffff80007e6000ULL, 0xffffff80007e7000ULL, 0xc000ULL},  /* com.apple.iokit.IOReportFamily */
+    {0xffffff8000731000ULL, 0xffffff8000732000ULL, 0x1a000ULL},  /* com.apple.iokit.IOStorageFamily */
+    {0xffffff800072e000ULL, 0xffffff800072f000ULL, 0x3000ULL},  /* com.apple.iokit.IOUSBUserClient */
+    {0xffffff8000765000ULL, 0xffffff8000766000ULL, 0x32000ULL},  /* com.apple.kec.corecrypto */
+};
+static const struct address_map ios706_mesa_targets[] = {
+    {0xffffff8000d8a55cULL, 0xffffff8000d8cefcULL, 0},
+    {0xffffff8000d8a6e0ULL, 0xffffff8000d8d080ULL, 0},
+    {0xffffff8000d8a920ULL, 0xffffff8000d8d2c0ULL, 0},
+    {0xffffff8000d8abb8ULL, 0xffffff8000d8d558ULL, 0},
+    {0xffffff8000d8ca98ULL, 0xffffff8000d8f284ULL, 0},
+    {0xffffff8000d8cd18ULL, 0xffffff8000d8f4b8ULL, 0},
+    {0xffffff8000d8ce50ULL, 0xffffff8000d8f5f0ULL, 0},
+    {0xffffff8000d8cf88ULL, 0xffffff8000d8f728ULL, 0},
+    {0xffffff8000d8d4d8ULL, 0xffffff8000d8fca8ULL, 0},
+    {0xffffff8000d8d910ULL, 0xffffff8000d901e4ULL, 0},
+    {0xffffff8000d8de94ULL, 0xffffff8000d906ecULL, 0},
+    {0xffffff8000d8e368ULL, 0xffffff8000d90bc0ULL, 0},
+    {0xffffff8000d8e7fcULL, 0xffffff8000d8d9e8ULL, 0},
+    {0xffffff8000d8f5dcULL, 0xffffff8000d91bf0ULL, 0},
+    {0xffffff8000d9284cULL, 0xffffff8000d946acULL, 0},
+    {0xffffff8000d871e8ULL, 0xffffff8000d88f08ULL, 0},
+};
+static const struct address_map ios706_mesa_sections[] = {  /* start, new start, size */
+    {0xffffff8000d92904ULL, 0xffffff8000d94764ULL, 0x144ULL},  /* stubs */
+    {0xffffff8000d95000ULL, 0xffffff8000d97000ULL, 0x130ULL},  /* got */
+    {0xffffff8000d95140ULL, 0xffffff8000d97140ULL, 0x610ULL},  /* const */
+};
+static const uint64_t ios706_mesa_text[2] = {0xffffff8000d86ebcULL, 0xffffff8000d92904ULL};
+static const struct kernel_write ios706_restore_writes[] = {
+    {"restore_kernel_compatibility_hook_1", 0xffffff800032f8d4ULL, 0xffffff800032faa8ULL,   3,   3, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_2", 0xffffff8000336828ULL, 0xffffff80003369fcULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_3", 0xffffff8000385c04ULL, 0xffffff8000385f00ULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_4", 0xffffff800077f2c4ULL, 0xffffff80007802c4ULL,   1,   1, 0, NULL, 0},
+
+    {"restore_kernel_compatibility_code_5", 0xffffff8000ef1500ULL, 0xffffff8000edc500ULL, 595, 523, 0, NULL, 0},
+
+    {"restore_sep_channels_code_1",         0xffffff8000d5c800ULL, 0xffffff8000d5e800ULL,  34,  16, 0, NULL, 0},
+    {"restore_sep_channels_code_2",         0xffffff8000d5ca00ULL, 0xffffff8000d5ea00ULL,  21,  21, 0, NULL, 0},
+    {"restore_sep_channels_code_3",         0xffffff8000d5cb00ULL, 0xffffff8000d5eb00ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_4",         0xffffff8000d5cc00ULL, 0xffffff8000d5ec00ULL,  31,  31, 0, NULL, 0},
+    {"restore_sep_channels_code_5",         0xffffff8000d5cd00ULL, 0xffffff8000d5ed00ULL,   5,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_6",         0xffffff8000d5cd40ULL, 0xffffff8000d5ed40ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_7",         0xffffff8000d5ce00ULL, 0xffffff8000d5ee00ULL,   5,   5, 0, NULL, 0},
+    {"restore_sep_channels_code_8",         0xffffff8000d5ce40ULL, 0xffffff8000d5ee40ULL,  50,  50, 0, NULL, 0},
+    {"restore_sep_channels_code_9",         0xffffff8000d5cf20ULL, 0xffffff8000d5ef20ULL,  10,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_10",        0xffffff8000d5cf60ULL, 0xffffff8000d5ef60ULL,   8,   0, 0, NULL, 0},
+
+    {"restore_sep_channels_hook_11",        0xffffff8000d5ded8ULL, 0xffffff8000d5fed8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_12",        0xffffff8000d5df10ULL, 0xffffff8000d5ff10ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_13",        0xffffff8000d5e0d4ULL, 0xffffff8000d600d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_14",        0xffffff8000d62854ULL, 0xffffff8000d64854ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_15",        0xffffff8000d628c0ULL, 0xffffff8000d648c0ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",        0xffffff8000d64accULL, 0xffffff8000d66accULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",        0xffffff8000d64b84ULL, 0xffffff8000d66b84ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",        0xffffff8000d64bbcULL, 0xffffff8000d66bbcULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",        0xffffff8000d64c74ULL, 0xffffff8000d66c74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",        0xffffff8000d65710ULL, 0xffffff8000d67710ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_21",        0xffffff8000d657c4ULL, 0xffffff8000d677c4ULL,   3,   3, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",        0xffffff8000d65800ULL, 0xffffff8000d67800ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",        0xffffff8000d658b8ULL, 0xffffff8000d678b8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_24",        0xffffff8000d65930ULL, 0xffffff8000d67930ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_25",        0xffffff8000d65d74ULL, 0xffffff8000d67d74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_26",        0xffffff8000d65e30ULL, 0xffffff8000d67e30ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_27",        0xffffff8000d677f4ULL, 0xffffff8000d697f4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_28",        0xffffff8000d67844ULL, 0xffffff8000d69844ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_29",        0xffffff8000d686d4ULL, 0xffffff8000d6a6d4ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_mesa_hooks_code_1",           0xffffff8000d86500ULL, 0xffffff8000d88500ULL,  31,  31, 0, NULL, 0},
+    {"restore_mesa_hooks_code_2",           0xffffff8000d86600ULL, 0xffffff8000d88600ULL,  31,  31, 0, NULL, 0},
+    {"restore_mesa_hooks_code_3",           0xffffff8000d86700ULL, 0xffffff8000d88700ULL,  31,  31, 0, NULL, 0},
+    {"restore_mesa_hooks_code_4",           0xffffff8000d86800ULL, 0xffffff8000d88800ULL,  31,  31, 0, NULL, 0},
+    {"restore_mesa_hooks_code_5",           0xffffff8000d86900ULL, 0xffffff8000d88900ULL,   5,   0, 0, NULL, 0},
+    {"restore_mesa_hooks_code_6",           0xffffff8000d86980ULL, 0xffffff8000d88980ULL,   7,   0, 0, NULL, 0},
+    {"restore_mesa_hooks_code_7",           0xffffff8000d86a00ULL, 0xffffff8000d88a00ULL,   8,   0, 0, NULL, 0},
+    {"restore_mesa_hooks_code_8",           0xffffff8000d86a80ULL, 0xffffff8000d88a80ULL,   6,   0, 0, NULL, 0},
+    {"restore_mesa_hooks_code_9",           0xffffff8000d86b00ULL, 0xffffff8000d88b00ULL,  36,  36, 0, NULL, 0},
+    {"restore_mesa_hooks_code_10",          0xffffff8000d86c00ULL, 0xffffff8000d74800ULL,  37,  37, 0, NULL, 0},
+
+    {"restore_mesa_hooks_hook_11",          0xffffff8000d92910ULL, 0xffffff8000d94770ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_code_1",     0xffffff8000dbe500ULL, 0xffffff8000dc0500ULL, 338, 338, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_2",     0xffffff8000dbeaa0ULL, 0xffffff8000dc0aa0ULL,   4,   4, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_3",     0xffffff8000dbeb80ULL, 0xffffff8000dc0b80ULL,  39,  39, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_4",     0xffffff8000dbecc0ULL, 0xffffff8000dc0cc0ULL,  12,   0, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_hook_5",     0xffffff8000dc1178ULL, 0xffffff8000dc3178ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_6",     0xffffff8000dc1260ULL, 0xffffff8000dc3260ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_7",     0xffffff8000dc12bcULL, 0xffffff8000dc32bcULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_8",     0xffffff8000dc12d4ULL, 0xffffff8000dc32d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_9",     0xffffff8000dc12f0ULL, 0xffffff8000dc32f0ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_10",    0xffffff8000dc1358ULL, 0xffffff8000dc3358ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_11",    0xffffff8000dc13c8ULL, 0xffffff8000dc33c8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_12",    0xffffff8000dc1414ULL, 0xffffff8000dc3414ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_13",    0xffffff8000dc1680ULL, 0xffffff8000dc3680ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_14",    0xffffff8000dc18a8ULL, 0xffffff8000dc38a8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_15",    0xffffff8000dc75a8ULL, 0xffffff8000dc95a8ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_sep_keybag_messages_code_1",  0xffffff8000e55550ULL, 0xffffff8000e57550ULL, 284, 284, 0, NULL, 0},
+    {"restore_sep_keybag_messages_code_2",  0xffffff8000e55a20ULL, 0xffffff8000e57a20ULL,  16,   0, 2, NULL, 0},
+};
+static const struct address_map ios706_restore_symbols[] = {
+    {0xffffff80002d6b18ULL, 0xffffff80002d6e90ULL, 0},
+    {0xffffff800029f7a4ULL, 0xffffff800029f864ULL, 0},
+    {0xffffff800026e254ULL, 0xffffff800026e300ULL, 0},
+    {0xffffff800026e1d8ULL, 0xffffff800026e284ULL, 0},
+    {0xffffff800026e798ULL, 0xffffff800026e844ULL, 0},
+    {0xffffff800027ac80ULL, 0xffffff800027ad2cULL, 0},
+    {0xffffff800026bc28ULL, 0xffffff800026bcd4ULL, 0},
+    {0xffffff800026bcacULL, 0xffffff800026bd58ULL, 0},
+    {0xffffff800020a0a4ULL, 0xffffff8000209cfcULL, 0},
+    {0xffffff8000227b40ULL, 0xffffff8000227ae0ULL, 0},
+};
+static const struct address_map ios706_restore_kexts[] = {  /* start, new start, size */
+    {0xffffff8000e55000ULL, 0xffffff8000e57000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000dc0000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000d5e000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff8000ef1000ULL, 0xffffff8000edc000ULL, 0x1b000ULL},  /* com.apple.driver.AppleUSBEHCI */
+    {0xffffff8000df9000ULL, 0xffffff8000dfb000ULL, 0x5c000ULL},  /* com.apple.driver.IOAudioCodecs */
+};
+
+/*
+ * iPad mini 2: iPad4,4 (Wi-Fi), iPad4,5 (Cellular). No Touch ID / Mesa.
+ * Same addresses on both, except AppleUSBEHCI (restore handlers only).
+ */
+static const struct kernel_write mini2_kernel_writes[] = {
+    {"kernel_compatibility_hook_1",  0xffffff800077f2c4ULL, 0xffffff80007802c4ULL,   1,   1, 0, NULL, 0},
+
+    {"sep_rpc_gates_code_1",         0xffffff8000797500ULL, 0xffffff80009ab010ULL, 969, 798, 0, NULL, 0},
+
+    {"pin_backoff_code_1",           0xffffff80007f2500ULL, 0xffffff80007f3500ULL,  55,  45, 0, NULL, 0},
+    {"pin_backoff_code_2",           0xffffff80007f2600ULL, 0xffffff80007f3600ULL,   6,   6, 0, NULL, 0},
+    {"pin_backoff_code_3",           0xffffff80007f2700ULL, 0xffffff80007f3700ULL,   2,   2, 0, NULL, 0},
+
+    {"sep_keybag_storage_code_1",    0xffffff8000866500ULL, 0xffffff8000867500ULL, 913, 891, 0, NULL, 0},
+
+    {"sep_keybag_codec_code_1",      0xffffff80009d6480ULL, 0xffffff8000a6b480ULL, 838, 766, 0, NULL, 0},
+
+    {"sep_channels_code_1",          0xffffff8000d5c800ULL, 0xffffff8000de2800ULL,  34,  16, 0, NULL, 0},
+    {"sep_channels_code_2",          0xffffff8000d5ca00ULL, 0xffffff8000de2a00ULL,  21,  21, 0, NULL, 0},
+    {"sep_channels_code_3",          0xffffff8000d5cb00ULL, 0xffffff8000de2b00ULL,  34,  34, 0, NULL, 0},
+    {"sep_channels_code_4",          0xffffff8000d5cc00ULL, 0xffffff8000de2c00ULL,  31,  31, 0, NULL, 0},
+    {"sep_channels_code_5",          0xffffff8000d5cd00ULL, 0xffffff8000de2d00ULL,   5,   0, 0, NULL, 0},
+    {"sep_channels_code_6",          0xffffff8000d5cd40ULL, 0xffffff8000de2d40ULL,  34,  34, 0, NULL, 0},
+    {"sep_channels_code_7",          0xffffff8000d5ce00ULL, 0xffffff8000de2e00ULL,   5,   5, 0, NULL, 0},
+    {"sep_channels_code_8",          0xffffff8000d5ce40ULL, 0xffffff8000de2e40ULL,  50,  50, 0, NULL, 0},
+    {"sep_channels_code_9",          0xffffff8000d5cf20ULL, 0xffffff8000de2f20ULL,  10,   0, 0, NULL, 0},
+    {"sep_channels_code_10",         0xffffff8000d5cf60ULL, 0xffffff8000de2f60ULL,   8,   0, 0, NULL, 0},
+
+    {"sep_channels_hook_11",         0xffffff8000d5ded8ULL, 0xffffff8000de3ed8ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_12",         0xffffff8000d5df10ULL, 0xffffff8000de3f10ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_13",         0xffffff8000d5e0d4ULL, 0xffffff8000de40d4ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_14",         0xffffff8000d62854ULL, 0xffffff8000de8854ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_15",         0xffffff8000d628c0ULL, 0xffffff8000de88c0ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d64accULL, 0xffffff8000deaaccULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",         0xffffff8000d64b84ULL, 0xffffff8000deab84ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d64bbcULL, 0xffffff8000deabbcULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",         0xffffff8000d64c74ULL, 0xffffff8000deac74ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d65710ULL, 0xffffff8000deb710ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_21",         0xffffff8000d657c4ULL, 0xffffff8000deb7c4ULL,   3,   3, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d65800ULL, 0xffffff8000deb800ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",         0xffffff8000d658b8ULL, 0xffffff8000deb8b8ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_24",         0xffffff8000d65930ULL, 0xffffff8000deb930ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_25",         0xffffff8000d65d74ULL, 0xffffff8000debd74ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_26",         0xffffff8000d65e30ULL, 0xffffff8000debe30ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_27",         0xffffff8000d677f4ULL, 0xffffff8000ded7f4ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_28",         0xffffff8000d67844ULL, 0xffffff8000ded844ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_29",         0xffffff8000d686d4ULL, 0xffffff8000dee6d4ULL,   3,   3, 0, NULL, 0},
+
+    {"sep_keybag_hooks_code_1",      0xffffff8000dbe500ULL, 0xffffff8000df8500ULL, 338, 338, 0, NULL, 0},
+    {"sep_keybag_hooks_code_2",      0xffffff8000dbeaa0ULL, 0xffffff8000df8aa0ULL,   4,   4, 0, NULL, 0},
+    {"sep_keybag_hooks_code_3",      0xffffff8000dbeb80ULL, 0xffffff8000df8b80ULL,  39,  39, 0, NULL, 0},
+    {"sep_keybag_hooks_code_4",      0xffffff8000dbecc0ULL, 0xffffff8000df8cc0ULL,  12,   1, 0, NULL, 0},
+
+    {"sep_keybag_hooks_hook_5",      0xffffff8000dbfcf0ULL, 0xffffff8000df9cf0ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_6",      0xffffff8000dc0bd4ULL, 0xffffff8000dfabd4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_7",      0xffffff8000dc0fd4ULL, 0xffffff8000dfafd4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_9",      0xffffff8000dc125cULL, 0xffffff8000dfb25cULL,   2,   2, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_10",     0xffffff8000dc12bcULL, 0xffffff8000dfb2bcULL,   2,   2, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_11",     0xffffff8000dc12d4ULL, 0xffffff8000dfb2d4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_13",     0xffffff8000dc1358ULL, 0xffffff8000dfb358ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_14",     0xffffff8000dc13c8ULL, 0xffffff8000dfb3c8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_16",     0xffffff8000dc1680ULL, 0xffffff8000dfb680ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_17",     0xffffff8000dc18a8ULL, 0xffffff8000dfb8a8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_18",     0xffffff8000dc3fe8ULL, 0xffffff8000dfdfe8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_19",     0xffffff8000dc75a8ULL, 0xffffff8000e015a8ULL,   3,   3, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_20",     0xffffff8000dc91b8ULL, 0xffffff8000e031b8ULL,   1,   0, 1, NULL, 0},
+
+    {"sep_keybag_messages_code_1",   0xffffff8000e55550ULL, 0xffffff8000e97550ULL, 359, 359, 0, NULL, 0},
+    {"sep_keybag_messages_code_2",   0xffffff8000e55ba0ULL, 0xffffff8000e97ba0ULL,  16,   0, 2, NULL, 0},
+    {"sep_keybag_messages_code_3",   0xffffff8000e55bf0ULL, 0xffffff8000e97bf0ULL, 206, 171, 0, NULL, 0},
+};
+static const struct address_map mini2_kernel_kexts[] = {  /* start, new start, size */
+    {0xffffff80007f2000ULL, 0xffffff80007f3000ULL, 0x4b000ULL},  /* com.apple.driver.AppleARMPlatform */
+    {0xffffff8000e55000ULL, 0xffffff8000e97000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000df8000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000de2000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff800074b000ULL, 0xffffff800074c000ULL, 0xf000ULL},  /* com.apple.driver.DiskImages */
+    {0xffffff80007b7000ULL, 0xffffff80007b8000ULL, 0x2f000ULL},  /* com.apple.iokit.IOHIDFamily */
+    {0xffffff8000896000ULL, 0xffffff8000897000ULL, 0x18000ULL},  /* com.apple.iokit.IOMikeyBusFamily */
+    {0xffffff80007e6000ULL, 0xffffff80007e7000ULL, 0xc000ULL},  /* com.apple.iokit.IOReportFamily */
+    {0xffffff8000731000ULL, 0xffffff8000732000ULL, 0x1a000ULL},  /* com.apple.iokit.IOStorageFamily */
+    {0xffffff800072e000ULL, 0xffffff800072f000ULL, 0x3000ULL},  /* com.apple.iokit.IOUSBUserClient */
+    {0xffffff8000765000ULL, 0xffffff8000766000ULL, 0x32000ULL},  /* com.apple.kec.corecrypto */
+};
+static const struct kernel_write mini2_restore_writes[] = {
+    {"restore_kernel_compatibility_hook_1",  0xffffff800032f8d4ULL, 0xffffff800032faa8ULL,   3,   3, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_2",  0xffffff8000336828ULL, 0xffffff80003369fcULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_3",  0xffffff8000385c04ULL, 0xffffff8000385f00ULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_4",  0xffffff800077f2c4ULL, 0xffffff80007802c4ULL,   1,   1, 0, NULL, 0},
+
+    {"restore_kernel_compatibility_code_5",  0xffffff8000ef1500ULL, 0xffffff8000f4c500ULL, 595, 523, 0, NULL, 0},
+
+    {"restore_sep_channels_code_1",          0xffffff8000d5c800ULL, 0xffffff8000de2800ULL,  34,  16, 0, NULL, 0},
+    {"restore_sep_channels_code_2",          0xffffff8000d5ca00ULL, 0xffffff8000de2a00ULL,  21,  21, 0, NULL, 0},
+    {"restore_sep_channels_code_3",          0xffffff8000d5cb00ULL, 0xffffff8000de2b00ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_4",          0xffffff8000d5cc00ULL, 0xffffff8000de2c00ULL,  31,  31, 0, NULL, 0},
+    {"restore_sep_channels_code_5",          0xffffff8000d5cd00ULL, 0xffffff8000de2d00ULL,   5,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_6",          0xffffff8000d5cd40ULL, 0xffffff8000de2d40ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_7",          0xffffff8000d5ce00ULL, 0xffffff8000de2e00ULL,   5,   5, 0, NULL, 0},
+    {"restore_sep_channels_code_8",          0xffffff8000d5ce40ULL, 0xffffff8000de2e40ULL,  50,  50, 0, NULL, 0},
+    {"restore_sep_channels_code_9",          0xffffff8000d5cf20ULL, 0xffffff8000de2f20ULL,  10,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_10",         0xffffff8000d5cf60ULL, 0xffffff8000de2f60ULL,   8,   0, 0, NULL, 0},
+
+    {"restore_sep_channels_hook_11",         0xffffff8000d5ded8ULL, 0xffffff8000de3ed8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_12",         0xffffff8000d5df10ULL, 0xffffff8000de3f10ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_13",         0xffffff8000d5e0d4ULL, 0xffffff8000de40d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_14",         0xffffff8000d62854ULL, 0xffffff8000de8854ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_15",         0xffffff8000d628c0ULL, 0xffffff8000de88c0ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64accULL, 0xffffff8000deaaccULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64b84ULL, 0xffffff8000deab84ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64bbcULL, 0xffffff8000deabbcULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64c74ULL, 0xffffff8000deac74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65710ULL, 0xffffff8000deb710ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_21",         0xffffff8000d657c4ULL, 0xffffff8000deb7c4ULL,   3,   3, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65800ULL, 0xffffff8000deb800ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d658b8ULL, 0xffffff8000deb8b8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_24",         0xffffff8000d65930ULL, 0xffffff8000deb930ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_25",         0xffffff8000d65d74ULL, 0xffffff8000debd74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_26",         0xffffff8000d65e30ULL, 0xffffff8000debe30ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_27",         0xffffff8000d677f4ULL, 0xffffff8000ded7f4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_28",         0xffffff8000d67844ULL, 0xffffff8000ded844ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_29",         0xffffff8000d686d4ULL, 0xffffff8000dee6d4ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_mesa_hooks_code_9",            0xffffff8000d86b00ULL, 0xffffff8000df8ac0ULL,  36,  36, 0, NULL, 0},
+    {"restore_mesa_hooks_code_10",           0xffffff8000d86c00ULL, 0xffffff8000df8c20ULL,  37,  37, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_code_1",      0xffffff8000dbe500ULL, 0xffffff8000df8500ULL, 338, 338, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_2",      0xffffff8000dbeaa0ULL, 0xffffff8000df8aa0ULL,   4,   4, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_3",      0xffffff8000dbeb80ULL, 0xffffff8000df8b80ULL,  39,  39, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_4",      0xffffff8000dbecc0ULL, 0xffffff8000df8cc0ULL,  12,   0, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_hook_6",      0xffffff8000dc1260ULL, 0xffffff8000dfb260ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_7",      0xffffff8000dc12bcULL, 0xffffff8000dfb2bcULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_8",      0xffffff8000dc12d4ULL, 0xffffff8000dfb2d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_11",     0xffffff8000dc13c8ULL, 0xffffff8000dfb3c8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_13",     0xffffff8000dc1680ULL, 0xffffff8000dfb680ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_14",     0xffffff8000dc18a8ULL, 0xffffff8000dfb8a8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_15",     0xffffff8000dc75a8ULL, 0xffffff8000e015a8ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_sep_keybag_messages_code_1",   0xffffff8000e55550ULL, 0xffffff8000e97550ULL, 284, 284, 0, NULL, 0},
+    {"restore_sep_keybag_messages_code_2",   0xffffff8000e55a20ULL, 0xffffff8000e97a20ULL,  16,   0, 2, NULL, 0},
+};
+/* On the Cellular kernel AppleUSBEHCI sits 0x33000 lower. */
+static const struct kernel_write mini2_cellular_restore_writes[] = {
+    {"restore_kernel_compatibility_hook_1",  0xffffff800032f8d4ULL, 0xffffff800032faa8ULL,   3,   3, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_2",  0xffffff8000336828ULL, 0xffffff80003369fcULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_3",  0xffffff8000385c04ULL, 0xffffff8000385f00ULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_4",  0xffffff800077f2c4ULL, 0xffffff80007802c4ULL,   1,   1, 0, NULL, 0},
+
+    {"restore_kernel_compatibility_code_5",  0xffffff8000ef1500ULL, 0xffffff8000f19500ULL, 595, 523, 0, NULL, 0},
+
+    {"restore_sep_channels_code_1",          0xffffff8000d5c800ULL, 0xffffff8000de2800ULL,  34,  16, 0, NULL, 0},
+    {"restore_sep_channels_code_2",          0xffffff8000d5ca00ULL, 0xffffff8000de2a00ULL,  21,  21, 0, NULL, 0},
+    {"restore_sep_channels_code_3",          0xffffff8000d5cb00ULL, 0xffffff8000de2b00ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_4",          0xffffff8000d5cc00ULL, 0xffffff8000de2c00ULL,  31,  31, 0, NULL, 0},
+    {"restore_sep_channels_code_5",          0xffffff8000d5cd00ULL, 0xffffff8000de2d00ULL,   5,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_6",          0xffffff8000d5cd40ULL, 0xffffff8000de2d40ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_7",          0xffffff8000d5ce00ULL, 0xffffff8000de2e00ULL,   5,   5, 0, NULL, 0},
+    {"restore_sep_channels_code_8",          0xffffff8000d5ce40ULL, 0xffffff8000de2e40ULL,  50,  50, 0, NULL, 0},
+    {"restore_sep_channels_code_9",          0xffffff8000d5cf20ULL, 0xffffff8000de2f20ULL,  10,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_10",         0xffffff8000d5cf60ULL, 0xffffff8000de2f60ULL,   8,   0, 0, NULL, 0},
+
+    {"restore_sep_channels_hook_11",         0xffffff8000d5ded8ULL, 0xffffff8000de3ed8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_12",         0xffffff8000d5df10ULL, 0xffffff8000de3f10ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_13",         0xffffff8000d5e0d4ULL, 0xffffff8000de40d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_14",         0xffffff8000d62854ULL, 0xffffff8000de8854ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_15",         0xffffff8000d628c0ULL, 0xffffff8000de88c0ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64accULL, 0xffffff8000deaaccULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64b84ULL, 0xffffff8000deab84ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64bbcULL, 0xffffff8000deabbcULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64c74ULL, 0xffffff8000deac74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65710ULL, 0xffffff8000deb710ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_21",         0xffffff8000d657c4ULL, 0xffffff8000deb7c4ULL,   3,   3, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65800ULL, 0xffffff8000deb800ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d658b8ULL, 0xffffff8000deb8b8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_24",         0xffffff8000d65930ULL, 0xffffff8000deb930ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_25",         0xffffff8000d65d74ULL, 0xffffff8000debd74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_26",         0xffffff8000d65e30ULL, 0xffffff8000debe30ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_27",         0xffffff8000d677f4ULL, 0xffffff8000ded7f4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_28",         0xffffff8000d67844ULL, 0xffffff8000ded844ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_29",         0xffffff8000d686d4ULL, 0xffffff8000dee6d4ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_mesa_hooks_code_9",            0xffffff8000d86b00ULL, 0xffffff8000df8ac0ULL,  36,  36, 0, NULL, 0},
+    {"restore_mesa_hooks_code_10",           0xffffff8000d86c00ULL, 0xffffff8000df8c20ULL,  37,  37, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_code_1",      0xffffff8000dbe500ULL, 0xffffff8000df8500ULL, 338, 338, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_2",      0xffffff8000dbeaa0ULL, 0xffffff8000df8aa0ULL,   4,   4, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_3",      0xffffff8000dbeb80ULL, 0xffffff8000df8b80ULL,  39,  39, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_4",      0xffffff8000dbecc0ULL, 0xffffff8000df8cc0ULL,  12,   0, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_hook_6",      0xffffff8000dc1260ULL, 0xffffff8000dfb260ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_7",      0xffffff8000dc12bcULL, 0xffffff8000dfb2bcULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_8",      0xffffff8000dc12d4ULL, 0xffffff8000dfb2d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_11",     0xffffff8000dc13c8ULL, 0xffffff8000dfb3c8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_13",     0xffffff8000dc1680ULL, 0xffffff8000dfb680ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_14",     0xffffff8000dc18a8ULL, 0xffffff8000dfb8a8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_15",     0xffffff8000dc75a8ULL, 0xffffff8000e015a8ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_sep_keybag_messages_code_1",   0xffffff8000e55550ULL, 0xffffff8000e97550ULL, 284, 284, 0, NULL, 0},
+    {"restore_sep_keybag_messages_code_2",   0xffffff8000e55a20ULL, 0xffffff8000e97a20ULL,  16,   0, 2, NULL, 0},
+};
+static const struct address_map mini2_restore_kexts[] = {  /* start, new start, size */
+    {0xffffff8000e55000ULL, 0xffffff8000e97000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000df8000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000de2000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff8000ef1000ULL, 0xffffff8000f4c000ULL, 0x1b000ULL},  /* com.apple.driver.AppleUSBEHCI */
+    {0xffffff8000df9000ULL, 0xffffff8000e3b000ULL, 0x5c000ULL},  /* com.apple.driver.IOAudioCodecs */
+};
+static const struct address_map mini2_cellular_restore_kexts[] = {  /* start, new start, size */
+    {0xffffff8000e55000ULL, 0xffffff8000e97000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000df8000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000de2000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff8000ef1000ULL, 0xffffff8000f19000ULL, 0x1b000ULL},  /* com.apple.driver.AppleUSBEHCI */
+    {0xffffff8000df9000ULL, 0xffffff8000e3b000ULL, 0x5c000ULL},  /* com.apple.driver.IOAudioCodecs */
+};
+
+/*
+ * iPad Air: iPad4,1 (Wi-Fi), iPad4,2 (Cellular). No Touch ID / Mesa.
+ * SEP kexts sit 0x6c000 lower than on the iPad mini 2. AppleUSBEHCI
+ * address differs between Wi-Fi and Cellular.
+ */
+static const struct kernel_write air_kernel_writes[] = {
+    {"kernel_compatibility_hook_1",  0xffffff800077f2c4ULL, 0xffffff8000b512c4ULL,   1,   1, 0, NULL, 0},
+
+    {"sep_rpc_gates_code_1",         0xffffff8000797500ULL, 0xffffff800088c010ULL, 969, 798, 0, NULL, 0},
+
+    {"pin_backoff_code_1",           0xffffff80007f2500ULL, 0xffffff80007f4500ULL,  55,  45, 0, NULL, 0},
+    {"pin_backoff_code_2",           0xffffff80007f2600ULL, 0xffffff80007f4600ULL,   6,   6, 0, NULL, 0},
+    {"pin_backoff_code_3",           0xffffff80007f2700ULL, 0xffffff80007f4700ULL,   2,   2, 0, NULL, 0},
+
+    {"sep_keybag_storage_code_1",    0xffffff8000866500ULL, 0xffffff8000a2c500ULL, 913, 891, 0, NULL, 0},
+
+    {"sep_keybag_codec_code_1",      0xffffff80009d6480ULL, 0xffffff800095c480ULL, 838, 766, 0, NULL, 0},
+
+    {"sep_channels_code_1",          0xffffff8000d5c800ULL, 0xffffff8000d76800ULL,  34,  16, 0, NULL, 0},
+    {"sep_channels_code_2",          0xffffff8000d5ca00ULL, 0xffffff8000d76a00ULL,  21,  21, 0, NULL, 0},
+    {"sep_channels_code_3",          0xffffff8000d5cb00ULL, 0xffffff8000d76b00ULL,  34,  34, 0, NULL, 0},
+    {"sep_channels_code_4",          0xffffff8000d5cc00ULL, 0xffffff8000d76c00ULL,  31,  31, 0, NULL, 0},
+    {"sep_channels_code_5",          0xffffff8000d5cd00ULL, 0xffffff8000d76d00ULL,   5,   0, 0, NULL, 0},
+    {"sep_channels_code_6",          0xffffff8000d5cd40ULL, 0xffffff8000d76d40ULL,  34,  34, 0, NULL, 0},
+    {"sep_channels_code_7",          0xffffff8000d5ce00ULL, 0xffffff8000d76e00ULL,   5,   5, 0, NULL, 0},
+    {"sep_channels_code_8",          0xffffff8000d5ce40ULL, 0xffffff8000d76e40ULL,  50,  50, 0, NULL, 0},
+    {"sep_channels_code_9",          0xffffff8000d5cf20ULL, 0xffffff8000d76f20ULL,  10,   0, 0, NULL, 0},
+    {"sep_channels_code_10",         0xffffff8000d5cf60ULL, 0xffffff8000d76f60ULL,   8,   0, 0, NULL, 0},
+
+    {"sep_channels_hook_11",         0xffffff8000d5ded8ULL, 0xffffff8000d77ed8ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_12",         0xffffff8000d5df10ULL, 0xffffff8000d77f10ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_13",         0xffffff8000d5e0d4ULL, 0xffffff8000d780d4ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_14",         0xffffff8000d62854ULL, 0xffffff8000d7c854ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_15",         0xffffff8000d628c0ULL, 0xffffff8000d7c8c0ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d64accULL, 0xffffff8000d7eaccULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",         0xffffff8000d64b84ULL, 0xffffff8000d7eb84ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d64bbcULL, 0xffffff8000d7ebbcULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",         0xffffff8000d64c74ULL, 0xffffff8000d7ec74ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d65710ULL, 0xffffff8000d7f710ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_21",         0xffffff8000d657c4ULL, 0xffffff8000d7f7c4ULL,   3,   3, 0, NULL, 0},
+    {"sep_channels_hook_16",         0xffffff8000d65800ULL, 0xffffff8000d7f800ULL,   2,   2, 0, NULL, 0},
+    {"sep_channels_hook_17",         0xffffff8000d658b8ULL, 0xffffff8000d7f8b8ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_24",         0xffffff8000d65930ULL, 0xffffff8000d7f930ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_25",         0xffffff8000d65d74ULL, 0xffffff8000d7fd74ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_26",         0xffffff8000d65e30ULL, 0xffffff8000d7fe30ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_27",         0xffffff8000d677f4ULL, 0xffffff8000d817f4ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_28",         0xffffff8000d67844ULL, 0xffffff8000d81844ULL,   1,   1, 0, NULL, 0},
+    {"sep_channels_hook_29",         0xffffff8000d686d4ULL, 0xffffff8000d826d4ULL,   3,   3, 0, NULL, 0},
+
+    {"sep_keybag_hooks_code_1",      0xffffff8000dbe500ULL, 0xffffff8000d8c500ULL, 338, 338, 0, NULL, 0},
+    {"sep_keybag_hooks_code_2",      0xffffff8000dbeaa0ULL, 0xffffff8000d8caa0ULL,   4,   4, 0, NULL, 0},
+    {"sep_keybag_hooks_code_3",      0xffffff8000dbeb80ULL, 0xffffff8000d8cb80ULL,  39,  39, 0, NULL, 0},
+    {"sep_keybag_hooks_code_4",      0xffffff8000dbecc0ULL, 0xffffff8000d8ccc0ULL,  12,   1, 0, NULL, 0},
+
+    {"sep_keybag_hooks_hook_5",      0xffffff8000dbfcf0ULL, 0xffffff8000d8dcf0ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_6",      0xffffff8000dc0bd4ULL, 0xffffff8000d8ebd4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_7",      0xffffff8000dc0fd4ULL, 0xffffff8000d8efd4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_9",      0xffffff8000dc125cULL, 0xffffff8000d8f25cULL,   2,   2, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_10",     0xffffff8000dc12bcULL, 0xffffff8000d8f2bcULL,   2,   2, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_11",     0xffffff8000dc12d4ULL, 0xffffff8000d8f2d4ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_13",     0xffffff8000dc1358ULL, 0xffffff8000d8f358ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_14",     0xffffff8000dc13c8ULL, 0xffffff8000d8f3c8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_16",     0xffffff8000dc1680ULL, 0xffffff8000d8f680ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_17",     0xffffff8000dc18a8ULL, 0xffffff8000d8f8a8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_18",     0xffffff8000dc3fe8ULL, 0xffffff8000d91fe8ULL,   1,   1, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_19",     0xffffff8000dc75a8ULL, 0xffffff8000d955a8ULL,   3,   3, 0, NULL, 0},
+    {"sep_keybag_hooks_hook_20",     0xffffff8000dc91b8ULL, 0xffffff8000d971b8ULL,   1,   0, 1, NULL, 0},
+
+    {"sep_keybag_messages_code_1",   0xffffff8000e55550ULL, 0xffffff8000e2b550ULL, 359, 359, 0, NULL, 0},
+    {"sep_keybag_messages_code_2",   0xffffff8000e55ba0ULL, 0xffffff8000e2bba0ULL,  16,   0, 2, NULL, 0},
+    {"sep_keybag_messages_code_3",   0xffffff8000e55bf0ULL, 0xffffff8000e2bbf0ULL, 206, 171, 0, NULL, 0},
+};
+static const struct address_map air_kernel_kexts[] = {  /* start, new start, size */
+    {0xffffff80007f2000ULL, 0xffffff80007f4000ULL, 0x4b000ULL},  /* com.apple.driver.AppleARMPlatform */
+    {0xffffff8000e55000ULL, 0xffffff8000e2b000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000d8c000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000d76000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff800074b000ULL, 0xffffff800074c000ULL, 0xf000ULL},  /* com.apple.driver.DiskImages */
+    {0xffffff80007b7000ULL, 0xffffff8000cdb000ULL, 0x2f000ULL},  /* com.apple.iokit.IOHIDFamily */
+    {0xffffff8000896000ULL, 0xffffff8000e76000ULL, 0x18000ULL},  /* com.apple.iokit.IOMikeyBusFamily */
+    {0xffffff80007e6000ULL, 0xffffff80007e8000ULL, 0xc000ULL},  /* com.apple.iokit.IOReportFamily */
+    {0xffffff8000731000ULL, 0xffffff8000732000ULL, 0x1a000ULL},  /* com.apple.iokit.IOStorageFamily */
+    {0xffffff800072e000ULL, 0xffffff800072f000ULL, 0x3000ULL},  /* com.apple.iokit.IOUSBUserClient */
+    {0xffffff8000765000ULL, 0xffffff8000b37000ULL, 0x32000ULL},  /* com.apple.kec.corecrypto */
+};
+static const struct kernel_write air_wifi_restore_writes[] = {
+    {"restore_kernel_compatibility_hook_1",  0xffffff800032f8d4ULL, 0xffffff800032faa8ULL,   3,   3, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_2",  0xffffff8000336828ULL, 0xffffff80003369fcULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_3",  0xffffff8000385c04ULL, 0xffffff8000385f00ULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_4",  0xffffff800077f2c4ULL, 0xffffff8000b512c4ULL,   1,   1, 0, NULL, 0},
+
+    {"restore_kernel_compatibility_code_5",  0xffffff8000ef1500ULL, 0xffffff8000f49500ULL, 595, 523, 0, NULL, 0},
+
+    {"restore_sep_channels_code_1",          0xffffff8000d5c800ULL, 0xffffff8000d76800ULL,  34,  16, 0, NULL, 0},
+    {"restore_sep_channels_code_2",          0xffffff8000d5ca00ULL, 0xffffff8000d76a00ULL,  21,  21, 0, NULL, 0},
+    {"restore_sep_channels_code_3",          0xffffff8000d5cb00ULL, 0xffffff8000d76b00ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_4",          0xffffff8000d5cc00ULL, 0xffffff8000d76c00ULL,  31,  31, 0, NULL, 0},
+    {"restore_sep_channels_code_5",          0xffffff8000d5cd00ULL, 0xffffff8000d76d00ULL,   5,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_6",          0xffffff8000d5cd40ULL, 0xffffff8000d76d40ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_7",          0xffffff8000d5ce00ULL, 0xffffff8000d76e00ULL,   5,   5, 0, NULL, 0},
+    {"restore_sep_channels_code_8",          0xffffff8000d5ce40ULL, 0xffffff8000d76e40ULL,  50,  50, 0, NULL, 0},
+    {"restore_sep_channels_code_9",          0xffffff8000d5cf20ULL, 0xffffff8000d76f20ULL,  10,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_10",         0xffffff8000d5cf60ULL, 0xffffff8000d76f60ULL,   8,   0, 0, NULL, 0},
+
+    {"restore_sep_channels_hook_11",         0xffffff8000d5ded8ULL, 0xffffff8000d77ed8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_12",         0xffffff8000d5df10ULL, 0xffffff8000d77f10ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_13",         0xffffff8000d5e0d4ULL, 0xffffff8000d780d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_14",         0xffffff8000d62854ULL, 0xffffff8000d7c854ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_15",         0xffffff8000d628c0ULL, 0xffffff8000d7c8c0ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64accULL, 0xffffff8000d7eaccULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64b84ULL, 0xffffff8000d7eb84ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64bbcULL, 0xffffff8000d7ebbcULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64c74ULL, 0xffffff8000d7ec74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65710ULL, 0xffffff8000d7f710ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_21",         0xffffff8000d657c4ULL, 0xffffff8000d7f7c4ULL,   3,   3, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65800ULL, 0xffffff8000d7f800ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d658b8ULL, 0xffffff8000d7f8b8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_24",         0xffffff8000d65930ULL, 0xffffff8000d7f930ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_25",         0xffffff8000d65d74ULL, 0xffffff8000d7fd74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_26",         0xffffff8000d65e30ULL, 0xffffff8000d7fe30ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_27",         0xffffff8000d677f4ULL, 0xffffff8000d817f4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_28",         0xffffff8000d67844ULL, 0xffffff8000d81844ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_29",         0xffffff8000d686d4ULL, 0xffffff8000d826d4ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_mesa_hooks_code_9",            0xffffff8000d86b00ULL, 0xffffff8000d8cac0ULL,  36,  36, 0, NULL, 0},
+    {"restore_mesa_hooks_code_10",           0xffffff8000d86c00ULL, 0xffffff8000d8cc20ULL,  37,  37, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_code_1",      0xffffff8000dbe500ULL, 0xffffff8000d8c500ULL, 338, 338, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_2",      0xffffff8000dbeaa0ULL, 0xffffff8000d8caa0ULL,   4,   4, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_3",      0xffffff8000dbeb80ULL, 0xffffff8000d8cb80ULL,  39,  39, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_4",      0xffffff8000dbecc0ULL, 0xffffff8000d8ccc0ULL,  12,   0, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_hook_6",      0xffffff8000dc1260ULL, 0xffffff8000d8f260ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_7",      0xffffff8000dc12bcULL, 0xffffff8000d8f2bcULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_8",      0xffffff8000dc12d4ULL, 0xffffff8000d8f2d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_11",     0xffffff8000dc13c8ULL, 0xffffff8000d8f3c8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_13",     0xffffff8000dc1680ULL, 0xffffff8000d8f680ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_14",     0xffffff8000dc18a8ULL, 0xffffff8000d8f8a8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_15",     0xffffff8000dc75a8ULL, 0xffffff8000d955a8ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_sep_keybag_messages_code_1",   0xffffff8000e55550ULL, 0xffffff8000e2b550ULL, 284, 284, 0, NULL, 0},
+    {"restore_sep_keybag_messages_code_2",   0xffffff8000e55a20ULL, 0xffffff8000e2ba20ULL,  16,   0, 2, NULL, 0},
+};
+static const struct address_map air_wifi_restore_kexts[] = {  /* start, new start, size */
+    {0xffffff8000e55000ULL, 0xffffff8000e2b000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000d8c000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000d76000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff8000ef1000ULL, 0xffffff8000f49000ULL, 0x1b000ULL},  /* com.apple.driver.AppleUSBEHCI */
+    {0xffffff8000df9000ULL, 0xffffff8000dcf000ULL, 0x5c000ULL},  /* com.apple.driver.IOAudioCodecs */
+};
+static const struct kernel_write air_cellular_restore_writes[] = {
+    {"restore_kernel_compatibility_hook_1",  0xffffff800032f8d4ULL, 0xffffff800032faa8ULL,   3,   3, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_2",  0xffffff8000336828ULL, 0xffffff80003369fcULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_3",  0xffffff8000385c04ULL, 0xffffff8000385f00ULL,   1,   1, 0, NULL, 0},
+    {"restore_kernel_compatibility_hook_4",  0xffffff800077f2c4ULL, 0xffffff8000b512c4ULL,   1,   1, 0, NULL, 0},
+
+    {"restore_kernel_compatibility_code_5",  0xffffff8000ef1500ULL, 0xffffff8000f19500ULL, 595, 523, 0, NULL, 0},
+
+    {"restore_sep_channels_code_1",          0xffffff8000d5c800ULL, 0xffffff8000d76800ULL,  34,  16, 0, NULL, 0},
+    {"restore_sep_channels_code_2",          0xffffff8000d5ca00ULL, 0xffffff8000d76a00ULL,  21,  21, 0, NULL, 0},
+    {"restore_sep_channels_code_3",          0xffffff8000d5cb00ULL, 0xffffff8000d76b00ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_4",          0xffffff8000d5cc00ULL, 0xffffff8000d76c00ULL,  31,  31, 0, NULL, 0},
+    {"restore_sep_channels_code_5",          0xffffff8000d5cd00ULL, 0xffffff8000d76d00ULL,   5,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_6",          0xffffff8000d5cd40ULL, 0xffffff8000d76d40ULL,  34,  34, 0, NULL, 0},
+    {"restore_sep_channels_code_7",          0xffffff8000d5ce00ULL, 0xffffff8000d76e00ULL,   5,   5, 0, NULL, 0},
+    {"restore_sep_channels_code_8",          0xffffff8000d5ce40ULL, 0xffffff8000d76e40ULL,  50,  50, 0, NULL, 0},
+    {"restore_sep_channels_code_9",          0xffffff8000d5cf20ULL, 0xffffff8000d76f20ULL,  10,   0, 0, NULL, 0},
+    {"restore_sep_channels_code_10",         0xffffff8000d5cf60ULL, 0xffffff8000d76f60ULL,   8,   0, 0, NULL, 0},
+
+    {"restore_sep_channels_hook_11",         0xffffff8000d5ded8ULL, 0xffffff8000d77ed8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_12",         0xffffff8000d5df10ULL, 0xffffff8000d77f10ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_13",         0xffffff8000d5e0d4ULL, 0xffffff8000d780d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_14",         0xffffff8000d62854ULL, 0xffffff8000d7c854ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_15",         0xffffff8000d628c0ULL, 0xffffff8000d7c8c0ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64accULL, 0xffffff8000d7eaccULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64b84ULL, 0xffffff8000d7eb84ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d64bbcULL, 0xffffff8000d7ebbcULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d64c74ULL, 0xffffff8000d7ec74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65710ULL, 0xffffff8000d7f710ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_21",         0xffffff8000d657c4ULL, 0xffffff8000d7f7c4ULL,   3,   3, 0, NULL, 0},
+    {"restore_sep_channels_hook_16",         0xffffff8000d65800ULL, 0xffffff8000d7f800ULL,   2,   2, 0, NULL, 0},
+    {"restore_sep_channels_hook_17",         0xffffff8000d658b8ULL, 0xffffff8000d7f8b8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_24",         0xffffff8000d65930ULL, 0xffffff8000d7f930ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_25",         0xffffff8000d65d74ULL, 0xffffff8000d7fd74ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_26",         0xffffff8000d65e30ULL, 0xffffff8000d7fe30ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_27",         0xffffff8000d677f4ULL, 0xffffff8000d817f4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_28",         0xffffff8000d67844ULL, 0xffffff8000d81844ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_channels_hook_29",         0xffffff8000d686d4ULL, 0xffffff8000d826d4ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_mesa_hooks_code_9",            0xffffff8000d86b00ULL, 0xffffff8000d8cac0ULL,  36,  36, 0, NULL, 0},
+    {"restore_mesa_hooks_code_10",           0xffffff8000d86c00ULL, 0xffffff8000d8cc20ULL,  37,  37, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_code_1",      0xffffff8000dbe500ULL, 0xffffff8000d8c500ULL, 338, 338, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_2",      0xffffff8000dbeaa0ULL, 0xffffff8000d8caa0ULL,   4,   4, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_3",      0xffffff8000dbeb80ULL, 0xffffff8000d8cb80ULL,  39,  39, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_code_4",      0xffffff8000dbecc0ULL, 0xffffff8000d8ccc0ULL,  12,   0, 0, NULL, 0},
+
+    {"restore_sep_keybag_hooks_hook_6",      0xffffff8000dc1260ULL, 0xffffff8000d8f260ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_7",      0xffffff8000dc12bcULL, 0xffffff8000d8f2bcULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_8",      0xffffff8000dc12d4ULL, 0xffffff8000d8f2d4ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_11",     0xffffff8000dc13c8ULL, 0xffffff8000d8f3c8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_13",     0xffffff8000dc1680ULL, 0xffffff8000d8f680ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_14",     0xffffff8000dc18a8ULL, 0xffffff8000d8f8a8ULL,   1,   1, 0, NULL, 0},
+    {"restore_sep_keybag_hooks_hook_15",     0xffffff8000dc75a8ULL, 0xffffff8000d955a8ULL,   3,   3, 0, NULL, 0},
+
+    {"restore_sep_keybag_messages_code_1",   0xffffff8000e55550ULL, 0xffffff8000e2b550ULL, 284, 284, 0, NULL, 0},
+    {"restore_sep_keybag_messages_code_2",   0xffffff8000e55a20ULL, 0xffffff8000e2ba20ULL,  16,   0, 2, NULL, 0},
+};
+static const struct address_map air_cellular_restore_kexts[] = {  /* start, new start, size */
+    {0xffffff8000e55000ULL, 0xffffff8000e2b000ULL, 0xb000ULL},  /* com.apple.driver.AppleEmbeddedUSB */
+    {0xffffff8000dbe000ULL, 0xffffff8000d8c000ULL, 0xe000ULL},  /* com.apple.driver.AppleSEPKeyStore */
+    {0xffffff8000d5c000ULL, 0xffffff8000d76000ULL, 0x16000ULL},  /* com.apple.driver.AppleSEPManager */
+    {0xffffff8000ef1000ULL, 0xffffff8000f19000ULL, 0x1b000ULL},  /* com.apple.driver.AppleUSBEHCI */
+    {0xffffff8000df9000ULL, 0xffffff8000dcf000ULL, 0x5c000ULL},  /* com.apple.driver.IOAudioCodecs */
+};
+
+/* Touch ID fixes: address, the word 7.0.6 has there, and its replacement. */
+static const struct instruction_fix ios706_touch_id_fixes[] = {
+    {0xffffff80007e7554ULL, 0xf10016df, 0xf1005adf},
+    {0xffffff80007e76c8ULL, 0x528000a0, 0x528002c0},
+    {0xffffff80007e7708ULL, 0x528000a2, 0x528002c2},
+    {0xffffff800072fa10ULL, 0xf100149f, 0xf100589f},
+    {0xffffff80007e75d4ULL, 0x7100051f, 0x71000d1f},
+    {0xffffff80007e761cULL, 0x7100053f, 0x71000d3f},
+    {0xffffff80007e7664ULL, 0x7100051f, 0x72000108},
+    {0xffffff80007e7628ULL, 0x780513ff, 0x140001f6},
+    {0xffffff80007e762cULL, 0x39014fff, 0xd503201f},
+    {0xffffff800072f67cULL, 0xf90003f4, 0x1402e201},
+    {0xffffff8000766728ULL, 0x7100051f, 0x71000d1f},
+    {0xffffff8000766ac0ULL, 0x7100091f, 0x7100111f},
+    {0xffffff8000766afcULL, 0x7100051f, 0x71000d1f},
+    {0xffffff8000766b6cULL, 0x7100091f, 0x7100111f},
+    {0xffffff8000766b8cULL, 0x7100091f, 0x7100111f},
+};
+/*
+ * Injected at 0xffffff80007e7e00 (state 6 capture path): copy identity into
+ * request 7, add user 0x1f5, write saved token at +0x6b, match byte at +0x12.
+ */
+static const uint32_t ios706_capture_code[] = {
+    0x3cc05280, /* ldur q0, [x20, #5] */
+    0x3c8a73e0, /* stur q0, [sp, #0xa7] */
+    0x52803eaa, /* mov w10, #0x1f5 */
+    0xb80a33ea, /* stur w10, [sp, #0xa3] */
+    0x90002d89, /* adrp x9, #0xffffff8000d97000 */
+    0x91228129, /* add x9, x9, #0x8a0 */
+    0xb940112b, /* ldr w11, [x9, #0x10] */
+    0x7100417f, /* cmp w11, #0x10 */
+    0x54000061, /* b.ne #0xffffff80007e7e2c */
+    0x3dc00121, /* ldr q1, [x9] */
+    0x3c8bb3e1, /* stur q1, [sp, #0xbb] */
+    0x5280002c, /* mov w12, #1 */
+    0x39018bec, /* strb w12, [sp, #0x62] */
+    0xb9492e68, /* ldr w8, [x19, #0x92c] */
+    0x17fffdfe, /* b #0xffffff80007e7630 */
+};
+
+/*
+ * Injected at 0xffffff80007e7e80, over the push in StartEnroll: save the SKS
+ * token and length for the capture code above, then continue.
+ */
+static const uint32_t ios706_token_code[] = {
+    0x90002d89, /* adrp x9, #0xffffff8000d97000 */
+    0x91228129, /* add x9, x9, #0x8a0 */
+    0x3dc00fe0, /* ldr q0, [sp, #0x30] */
+    0x3d800120, /* str q0, [x9] */
+    0xb9001134, /* str w20, [x9, #0x10] */
+    0xf90003f4, /* str x20, [sp] */
+    0x17fd1dfa, /* b #0xffffff800072f680 */
+};
+
+#define IOS706_CAPTURE_CODE 0xffffff80007e7e00ULL   /* ios706_capture_code */
+#define IOS706_TOKEN_CODE 0xffffff80007e7e80ULL     /* ios706_token_code */
+#define IOS706_TOKEN_STORAGE 0xffffff8000d978a0ULL  /* token, then its length */
+// clang-format on
+
+static const struct kernel_layout ios706_kernel = {
+    .writes = ios706_kernel_writes,
+    .n_writes = COUNT_OF(ios706_kernel_writes),
+    .symbols = ios706_kernel_symbols,
+    .n_symbols = COUNT_OF(ios706_kernel_symbols),
+    .kexts = ios706_kernel_kexts,
+    .n_kexts = COUNT_OF(ios706_kernel_kexts),
+    .mesa_targets = ios706_mesa_targets,
+    .n_mesa_targets = COUNT_OF(ios706_mesa_targets),
+    .mesa_sections = ios706_mesa_sections,
+    .n_mesa_sections = COUNT_OF(ios706_mesa_sections),
+    .mesa_text = ios706_mesa_text,
+    .stub_name = "mesa_hooks_hook_54",
+    .touch_id = 1,
+};
+static const struct kernel_layout ios706_restore_kernel = {
+    .writes = ios706_restore_writes,
+    .n_writes = COUNT_OF(ios706_restore_writes),
+    .symbols = ios706_restore_symbols,
+    .n_symbols = COUNT_OF(ios706_restore_symbols),
+    .kexts = ios706_restore_kexts,
+    .n_kexts = COUNT_OF(ios706_restore_kexts),
+    .stub_name = "restore_mesa_hooks_hook_11",
+};
+static const struct kernel_layout mini2_kernel = {
+    .writes = mini2_kernel_writes,
+    .n_writes = COUNT_OF(mini2_kernel_writes),
+    .symbols = ios706_kernel_symbols,
+    .n_symbols = COUNT_OF(ios706_kernel_symbols),
+    .kexts = mini2_kernel_kexts,
+    .n_kexts = COUNT_OF(mini2_kernel_kexts),
+};
+static const struct kernel_layout mini2_restore_kernel = {
+    .writes = mini2_restore_writes,
+    .n_writes = COUNT_OF(mini2_restore_writes),
+    .symbols = ios706_restore_symbols,
+    .n_symbols = COUNT_OF(ios706_restore_symbols),
+    .kexts = mini2_restore_kexts,
+    .n_kexts = COUNT_OF(mini2_restore_kexts),
+};
+static const struct kernel_layout mini2_cellular_restore_kernel = {
+    .writes = mini2_cellular_restore_writes,
+    .n_writes = COUNT_OF(mini2_cellular_restore_writes),
+    .symbols = ios706_restore_symbols,
+    .n_symbols = COUNT_OF(ios706_restore_symbols),
+    .kexts = mini2_cellular_restore_kexts,
+    .n_kexts = COUNT_OF(mini2_cellular_restore_kexts),
+};
+static const struct kernel_layout air_kernel = {
+    .writes = air_kernel_writes,
+    .n_writes = COUNT_OF(air_kernel_writes),
+    .symbols = ios706_kernel_symbols,
+    .n_symbols = COUNT_OF(ios706_kernel_symbols),
+    .kexts = air_kernel_kexts,
+    .n_kexts = COUNT_OF(air_kernel_kexts),
+};
+static const struct kernel_layout air_wifi_restore_kernel = {
+    .writes = air_wifi_restore_writes,
+    .n_writes = COUNT_OF(air_wifi_restore_writes),
+    .symbols = ios706_restore_symbols,
+    .n_symbols = COUNT_OF(ios706_restore_symbols),
+    .kexts = air_wifi_restore_kexts,
+    .n_kexts = COUNT_OF(air_wifi_restore_kexts),
+};
+static const struct kernel_layout air_cellular_restore_kernel = {
+    .writes = air_cellular_restore_writes,
+    .n_writes = COUNT_OF(air_cellular_restore_writes),
+    .symbols = ios706_restore_symbols,
+    .n_symbols = COUNT_OF(ios706_restore_symbols),
+    .kexts = air_cellular_restore_kexts,
+    .n_kexts = COUNT_OF(air_cellular_restore_kexts),
+};
+
+/* Every iOS 7.0.6 kernelcache the bridge knows, found by size and SHA-256. */
+static const struct {
+  const char* device;
+  size_t size;
+  const char* sha256;
+  const struct kernel_layout *kernel, *restore_kernel;
+} ios706_kernels[] = {
+    {"iPhone6,1 / iPhone6,2", 17137664,
+     "504559d1713fdcb6809f4b61bdf74ac4dbc3fd6a75a20242acb5d5d08087fcb0",
+     &ios706_kernel, &ios706_restore_kernel},
+    {"iPad4,4 (mini 2 Wi-Fi)", 17629184,
+     "98f7a42f59c06aa14f89e2ebefb71353dec5efbfec92f76e8f936603db42f026",
+     &mini2_kernel, &mini2_restore_kernel},
+    {"iPad4,5 (mini 2 Cellular)", 17870848,
+     "8f774718d1d1ca278c47e2e920bfb5199e43dadb2236d3819b7a9dceba3eaf40",
+     &mini2_kernel, &mini2_cellular_restore_kernel},
+    {"iPad4,1 (iPad Air Wi-Fi)", 17612800,
+     "b57418faa656cba3b9a339879876a1a4147e2b9ffbf747d3508d614355837d65",
+     &air_kernel, &air_wifi_restore_kernel},
+    {"iPad4,2 (iPad Air Cellular)", 17854464,
+     "1e5876d2b781082c008d8c6f0350f7ce8bb4e35719683a275b4ac7882dd919ff",
+     &air_kernel, &air_cellular_restore_kernel},
+};
+
+static const struct kernel_layout* layout; /* NULL while patching iOS 7.0 */
+static struct {
+  const char* name;
+  const void* code;
+  unsigned words;
+} handler_bytes[IOS706_MAX_HANDLERS];
+static size_t handler_byte_count;
+static struct {
+  size_t at, length;
+} written_spans[IOS706_MAX_WRITES];
+static size_t written_span_count;
+
+static void sha256(const unsigned char* data, size_t size, char out[65]) {
+  static const uint32_t k[64] = {
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+      0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+      0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+      0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+      0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+      0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+      0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+      0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+      0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  unsigned char block[128];
+  size_t full = size / 64, rest = size % 64;
+  for (size_t n = 0; n <= full + (rest >= 56); n++) {
+    const unsigned char* p;
+    if (n < full) {
+      p = data + n * 64;
+    } else {
+      memset(block, 0, sizeof(block));
+      memcpy(block, data + full * 64, rest);
+      block[rest] = 0x80;
+      size_t end = rest >= 56 ? 128 : 64;
+      for (int i = 0; i < 8; i++)
+        block[end - 1 - i] = (unsigned char)(((uint64_t)size * 8) >> (8 * i));
+      p = block + (n - full) * 64;
+    }
+    uint32_t w[64], v[8];
+    for (int i = 0; i < 16; i++)
+      w[i] = (uint32_t)p[i * 4] << 24 | (uint32_t)p[i * 4 + 1] << 16 |
+             (uint32_t)p[i * 4 + 2] << 8 | p[i * 4 + 3];
+#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+    for (int i = 16; i < 64; i++) {
+      uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      uint32_t s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    memcpy(v, h, sizeof(v));
+    for (int i = 0; i < 64; i++) {
+      uint32_t s1 = ROR(v[4], 6) ^ ROR(v[4], 11) ^ ROR(v[4], 25);
+      uint32_t t1 = v[7] + s1 + ((v[4] & v[5]) ^ (~v[4] & v[6])) + k[i] + w[i];
+      uint32_t s0 = ROR(v[0], 2) ^ ROR(v[0], 13) ^ ROR(v[0], 22);
+      uint32_t t2 = s0 + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+      memmove(v + 1, v, 7 * sizeof(v[0]));
+      v[4] += t1;
+      v[0] = t1 + t2;
+    }
+#undef ROR
+    for (int i = 0; i < 8; i++)
+      h[i] += v[i];
+  }
+  for (int i = 0; i < 8; i++)
+    snprintf(out + i * 8, 9, "%08x", h[i]);
+}
+
+static int64_t sign_extend(uint64_t value, int bits) {
+  return (value & (1ULL << (bits - 1))) ? (int64_t)value - (1LL << bits)
+                                        : (int64_t)value;
+}
+static uint32_t encode_field(int64_t value, int bits) {
+  if (value < -(1LL << (bits - 1)) || value >= (1LL << (bits - 1)))
+    fail("relative displacement does not fit the instruction");
+  return (uint32_t)((uint64_t)value & ((1ULL << bits) - 1));
+}
+
+static uint64_t layout_address(uint64_t a) {
+  const struct kernel_layout* p = layout;
+  for (size_t i = 0; i < p->n_writes; i++)
+    if (a >= p->writes[i].old_addr &&
+        a < p->writes[i].old_addr + p->writes[i].words * 4ULL)
+      return p->writes[i].new_addr + a - p->writes[i].old_addr;
+  for (size_t i = 0; i < p->n_symbols; i++)
+    if (p->symbols[i].from == a)
+      return p->symbols[i].to;
+  for (size_t i = 0; i < p->n_mesa_targets; i++)
+    if (p->mesa_targets[i].from == a)
+      return p->mesa_targets[i].to;
+  if (p->mesa_text && a >= p->mesa_text[0] && a < p->mesa_text[1])
+    fail("unmapped changed Mesa instruction");
+  for (size_t i = 0; i < p->n_mesa_sections; i++)
+    if (a >= p->mesa_sections[i].from &&
+        a < p->mesa_sections[i].from + p->mesa_sections[i].size)
+      return a - p->mesa_sections[i].from + p->mesa_sections[i].to;
+  for (size_t i = 0; i < p->n_kexts; i++)
+    if (a >= p->kexts[i].from && a < p->kexts[i].from + p->kexts[i].size)
+      return a - p->kexts[i].from + p->kexts[i].to;
+  fail("unmapped old target");
+  return 0;
+}
+
+struct adrp_pages {
+  uint64_t from[32], to[32];
+  size_t count;
+};
+
+/* Recompute one PC-relative instruction for its new address. */
+static uint32_t relocate_instruction(uint32_t word, uint64_t old_pc,
+                                     uint64_t new_pc,
+                                     const struct kernel_write* w,
+                                     const struct adrp_pages* pages) {
+  if ((word & 0x7C000000) == 0x14000000) { /* B, BL */
+    uint64_t target =
+        old_pc + (uint64_t)(sign_extend(word & 0x3FFFFFF, 26) * 4);
+    int64_t delta = (int64_t)(layout_address(target) - new_pc);
+    if (delta % 4)
+      fail("unaligned branch");
+    return (word & ~0x3FFFFFFu) | encode_field(delta / 4, 26);
+  }
+  if ((word & 0xFF000010) == 0x54000000 || (word & 0x7E000000) == 0x34000000) {
+    uint64_t target =
+        old_pc + (uint64_t)(sign_extend((word >> 5) & 0x7FFFF, 19) * 4);
+    int64_t delta = (int64_t)(layout_address(target) - new_pc);
+    if (delta % 4)
+      fail("unaligned conditional branch");
+    return (word & ~(0x7FFFFu << 5)) | encode_field(delta / 4, 19) << 5;
+  }
+  if ((word & 0x7E000000) == 0x36000000) { /* TBZ, TBNZ */
+    uint64_t target =
+        old_pc + (uint64_t)(sign_extend((word >> 5) & 0x3FFF, 14) * 4);
+    int64_t delta = (int64_t)(layout_address(target) - new_pc);
+    if (delta % 4)
+      fail("unaligned test branch");
+    return (word & ~(0x3FFFu << 5)) | encode_field(delta / 4, 14) << 5;
+  }
+  if ((word & 0x9F000000) == 0x10000000) { /* ADR */
+    int64_t imm =
+        sign_extend(((word >> 5) & 0x7FFFF) << 2 | ((word >> 29) & 3), 21);
+    uint64_t target = old_pc + (uint64_t)imm;
+    uint32_t v = encode_field((int64_t)(layout_address(target) - new_pc), 21);
+    return (word & ~((3u << 29) | (0x7FFFFu << 5))) | (v & 3) << 29 |
+           (v >> 2) << 5;
+  }
+  if ((word & 0x9F000000) == 0x90000000) { /* ADRP */
+    int64_t delta =
+        sign_extend(((word >> 5) & 0x7FFFF) << 2 | ((word >> 29) & 3), 21);
+    uint64_t old_page = (old_pc & ~0xFFFULL) + (uint64_t)(delta * 4096);
+    uint64_t new_page = 0;
+    int found = 0;
+    if (old_page >= w->old_addr && old_page < w->old_addr + w->words * 4ULL) {
+      new_page = (w->new_addr + old_page - w->old_addr) & ~0xFFFULL;
+      found = 1;
+    }
+    for (size_t i = 0; !found && i < pages->count; i++)
+      if (pages->from[i] == old_page) {
+        new_page = pages->to[i];
+        found = 1;
+      }
+    if (!found)
+      fail("unmapped ADRP page");
+    uint32_t v = encode_field(
+        ((int64_t)new_page - (int64_t)(new_pc & ~0xFFFULL)) / 4096, 21);
+    return (word & ~((3u << 29) | (0x7FFFFu << 5))) | (v & 3) << 29 |
+           (v >> 2) << 5;
+  }
+  return word;
+}
+
+/* In 11B651 mode each profile function only registers its bytes by name; the
+   table below is what decides where they go, and the same array may be written
+   at several addresses. */
+static void register_handler_bytes(const char* name, const void* code,
+                                   size_t length) {
+  for (size_t i = 0; i < handler_byte_count; i++)
+    if (!strcmp(handler_bytes[i].name, name)) {
+      if (handler_bytes[i].words != length / 4 || length % 4)
+        fail("handler bytes registered twice with different sizes");
+      return;
+    }
+  if (handler_byte_count == IOS706_MAX_HANDLERS)
+    fail("too many handler arrays");
+  if (!length || length % 4)
+    fail("handler bytes are not whole instructions");
+  handler_bytes[handler_byte_count].name = name;
+  handler_bytes[handler_byte_count].code = code;
+  handler_bytes[handler_byte_count++].words = length / 4;
+}
+
+/* Write one handler or hook at its 11B651 address. */
+static void install_kernel_write(struct image* image,
+                                 const struct kernel_write* w,
+                                 const unsigned char* code) {
+  uint32_t* words = allocate(w->words * 4);
+  for (unsigned i = 0; i < w->words; i++)
+    words[i] = read32(code + i * 4);
+  if (w->flags & 1) {
+    if (w->words != 1)
+      fail("expected one 32-bit pointer word");
+    words[0] = (uint32_t)layout_address(0xFFFFFF8000000000ULL | words[0]);
+  }
+  if (w->code_words > w->words)
+    fail("invalid code boundary");
+  struct adrp_pages pages = {{0}, {0}, 0};
+  for (unsigned n = 0; n < w->code_words + w->n_extra; n++) {
+    unsigned i = n < w->code_words ? n : w->extra[n - w->code_words];
+    if (i >= w->words)
+      fail("invalid extra code index");
+    uint32_t word = words[i];
+    uint64_t old_pc = w->old_addr + i * 4ULL, new_pc = w->new_addr + i * 4ULL;
+    uint64_t full_new = 0;
+    int adrp = (word & 0x9F000000) == 0x90000000;
+    if (adrp) {
+      if (i + 1 >= w->code_words)
+        fail("unpaired ADRP");
+      uint32_t add = words[i + 1];
+      if ((add & 0xFFC00000) != 0x91000000 || (add & 31) != (word & 31) ||
+          ((add >> 5) & 31) != (word & 31))
+        fail("unpaired ADRP");
+      int64_t delta =
+          sign_extend(((word >> 5) & 0x7FFFF) << 2 | ((word >> 29) & 3), 21);
+      uint64_t old_page = (old_pc & ~0xFFFULL) + (uint64_t)(delta * 4096);
+      full_new = layout_address(old_page + ((add >> 10) & 0xFFF));
+      if (pages.count == 32)
+        fail("too many ADRP pages");
+      pages.from[pages.count] = old_page;
+      pages.to[pages.count++] = full_new & ~0xFFFULL;
+    }
+    words[i] = relocate_instruction(word, old_pc, new_pc, w, &pages);
+    if (adrp)
+      words[i + 1] =
+          (words[i + 1] & ~(0xFFFu << 10)) | (uint32_t)(full_new & 0xFFF) << 10;
+  }
+  if (w->flags & 2) {
+    if (w->code_words || w->words % 2)
+      fail("invalid relative pointer table");
+    for (unsigned i = 0; i < w->words; i += 2) {
+      /* Each 64-bit entry is a displacement from the start of the table. */
+      int64_t old_delta =
+          (int64_t)((uint64_t)words[i] | (uint64_t)words[i + 1] << 32);
+      uint64_t target = layout_address(w->old_addr + (uint64_t)old_delta);
+      uint64_t value = target - w->new_addr;
+      words[i] = (uint32_t)value;
+      words[i + 1] = (uint32_t)(value >> 32);
+    }
+  }
+  size_t at = kernel_offset(image, w->new_addr, w->words * 4);
+  for (size_t i = 0; i < written_span_count; i++)
+    if (at < written_spans[i].at + written_spans[i].length &&
+        written_spans[i].at < at + w->words * 4ULL)
+      fail("overlapping iOS 7.0.6 writes");
+  if (written_span_count == IOS706_MAX_WRITES)
+    fail("too many iOS 7.0.6 writes");
+  written_spans[written_span_count].at = at;
+  written_spans[written_span_count++].length = w->words * 4;
+  if (layout->stub_name && !strcmp(w->name, layout->stub_name) &&
+      ((read32(image->original + at) & 0x9F00001F) != 0x90000010 ||
+       read32(image->original + at + 4) != 0xF9400610 ||
+       read32(image->original + at + 8) != 0xD61F0200))
+    fail("Mesa stub differs from the verified iOS 7.0.6 pattern");
+  for (unsigned i = 0; i < w->words; i++) {
+    unsigned char b[4] = {
+        (unsigned char)words[i], (unsigned char)(words[i] >> 8),
+        (unsigned char)(words[i] >> 16), (unsigned char)(words[i] >> 24)};
+    write_bytes(image, at + i * 4, b, 4);
+  }
+  free(words);
+}
+
+static void write_instruction(struct image* image, uint64_t address,
+                              uint32_t value) {
+  unsigned char b[4] = {(unsigned char)value, (unsigned char)(value >> 8),
+                        (unsigned char)(value >> 16),
+                        (unsigned char)(value >> 24)};
+  write_bytes(image, kernel_offset(image, address, 4), b, 4);
+}
+static void install_in_free_space(struct image* image, uint64_t address,
+                                  const uint32_t* code, size_t count) {
+  size_t at = kernel_offset(image, address, count * 4);
+  for (size_t i = 0; i < count * 4; i++)
+    if (image->data[at + i])
+      fail("the iOS 7.0.6 patch space is not empty");
+  for (size_t i = 0; i < count; i++)
+    write_instruction(image, address + i * 4, code[i]);
+}
+
+/*
+ * Touch ID on 7.0.6: Mesa capture command grew from 5 to 0x16 bytes (widen
+ * length checks). Enrollment stage 2 = match flags 2, sent as request 10.
+ * SKS token from StartEnroll goes into request 7 at +0x6b (identity at
+ * +0x53, flag byte at +0x12 set to 1).
+ */
+static void apply_touch_id_fixes(struct image* image) {
+  for (size_t i = 0; i < COUNT_OF(ios706_touch_id_fixes); i++) {
+    const struct instruction_fix* fix = &ios706_touch_id_fixes[i];
+    if (read32(image->data + kernel_offset(image, fix->address, 4)) !=
+        fix->expected)
+      fail("unexpected instruction at an iOS 7.0.6 Touch ID patch site");
+    write_instruction(image, fix->address, fix->replacement);
+  }
+  size_t storage = kernel_offset(image, IOS706_TOKEN_STORAGE, 0x60);
+  for (size_t i = 0; i < 0x60; i++)
+    if (image->data[storage + i])
+      fail("the iOS 7.0.6 token storage is not empty");
+  install_in_free_space(image, IOS706_CAPTURE_CODE, ios706_capture_code,
+                        COUNT_OF(ios706_capture_code));
+  install_in_free_space(image, IOS706_TOKEN_CODE, ios706_token_code,
+                        COUNT_OF(ios706_token_code));
+}
+
+/* Write every entry of the active table, then fix up Touch ID. */
+static void apply_layout(struct image* image, int kernel_profile) {
+  for (size_t i = 0; i < layout->n_writes; i++) {
+    const struct kernel_write* w = &layout->writes[i];
+    size_t j = 0;
+    for (; j < handler_byte_count; j++)
+      if (!strcmp(handler_bytes[j].name, w->name)) {
+        if (handler_bytes[j].words != w->words)
+          fail("handler length changed since the iOS 7.0.6 table was made");
+        install_kernel_write(image, w, handler_bytes[j].code);
+        break;
+      }
+    if (j == handler_byte_count) {
+      fprintf(stderr, "SEP bridge: no bytes for the iOS 7.0.6 write %s\n",
+              w->name);
+      exit(1);
+    }
+  }
+  if (kernel_profile && layout->touch_id)
+    apply_touch_id_fixes(image);
+}
+
+/* Choose the 7.0 or 7.0.6 layout from the kernel size and its hash. */
+static void select_kernel_layout(const struct image* image, const char* name) {
+  if (image->input_size == 17117184)
+    return; /* iOS 7.0: the original signatures and addresses apply */
+  char digest[65];
+  sha256(image->original, image->input_size, digest);
+  for (size_t i = 0; i < COUNT_OF(ios706_kernels); i++)
+    if (image->input_size == ios706_kernels[i].size &&
+        !strcmp(digest, ios706_kernels[i].sha256)) {
+      layout = !strcmp(name, "kernel") ? ios706_kernels[i].kernel
+                                       : ios706_kernels[i].restore_kernel;
+      return;
+    }
+  fail("unsupported kernel (expected the iOS 7.0 or a known iOS 7.0.6 one)");
+}
+
+static void apply_handler(struct image* image, uint64_t address,
+                          const void* code, size_t length, const char* name) {
+  if (layout)
+    register_handler_bytes(name, code, length);
+  else
+    install_handler(image, address, code, length);
+}
+static void apply_signature_patch(struct image* image, const void* signature,
+                                  size_t size, size_t delta,
+                                  const void* replacement, size_t length,
+                                  const char* name) {
+  if (layout)
+    register_handler_bytes(name, replacement, length);
+  else
+    patch_found(image, signature, size, delta, replacement, length);
+}
+static void apply_offset_patch(struct image* image, size_t at,
+                               const void* expected, size_t old_length,
+                               const void* replacement, size_t new_length,
+                               const char* name) {
+  if (layout)
+    register_handler_bytes(name, replacement, new_length);
+  else
+    patch_table(image, at, expected, old_length, replacement, new_length);
+}
+/* Below, every handler and hook is named by the array that holds it. */
+#define install_handler(image, address, code, length) \
+  apply_handler(image, address, code, length, #code)
+#define patch_found(image, signature, size, delta, replacement, length)     \
+  apply_signature_patch(image, signature, size, delta, replacement, length, \
+                        #replacement)
+#define patch_table(image, at, expected, old_length, replacement, new_length)  \
+  apply_offset_patch(image, at, expected, old_length, replacement, new_length, \
+                     #replacement)
 
 // clang-format off
 /* SEP 12 needs larger channels and a different mailbox layout. */
@@ -17581,16 +18884,10 @@ static int apply_profile(const char* name, const char* input,
   struct image image = {0};
   image.original = read_file(input, &image.input_size);
 
-  if (!strcmp(name, "kernel")) {
-    if (image.input_size != 17117184)
-      fail("wrong kernel size for 11A466");
-    image.output_size = 17117184;
-  }
-
-  else if (!strcmp(name, "restore-kernel")) {
-    if (image.input_size != 17117184)
-      fail("wrong restore-kernel size for 11A466");
-    image.output_size = 17117184;
+  if (!strcmp(name, "kernel") || !strcmp(name, "restore-kernel")) {
+    /* iOS 7.0 (11A466) and iOS 7.0.6 (11B651) are both supported. */
+    image.output_size = image.input_size;
+    select_kernel_layout(&image, name);
   }
 
   else if (!strcmp(name, "asr")) {
@@ -17675,6 +18972,10 @@ static int apply_profile(const char* name, const char* input,
 
     patch_powerd(&image);
   }
+
+  /* On iOS 7.0.6 nothing has been written yet: the table does that now. */
+  if (layout)
+    apply_layout(&image, !strcmp(name, "kernel"));
 
   int result = save(output, image.data, image.output_size);
   free(image.data);
