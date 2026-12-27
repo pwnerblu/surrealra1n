@@ -1,5 +1,7 @@
-v2.3.3
+v2.3.4
 
 RELEASE NOTES:
 
-Fix 17.4+ downgrades on Linux hopefully
+Fix 17.4+ downgrades on Linux hopefully, actually now.
+
+Forgot something lol
