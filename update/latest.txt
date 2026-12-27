@@ -1,5 +1,8 @@
-v2.4 beta
+v2.4 beta 2
 
 RELEASE NOTES:
 
-Add experimental iPadOS 17.0 upgrade support for the iPad mini 4.
+Thanks to @dethr1der for the contribution! See PR #241.
+
+Add SEP-Bridge support for 7.0.6 tether downgrade, most A7 devices.
+Your device is liberated from seprmvr64 hell.
