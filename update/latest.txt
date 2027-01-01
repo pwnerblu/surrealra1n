@@ -1,8 +1,5 @@
-v2.4 beta 2
+v2.4 beta 3
 
 RELEASE NOTES:
 
-Thanks to @dethr1der for the contribution! See PR #241.
-
-Add SEP-Bridge support for 7.0.6 tether downgrade, most A7 devices.
-Your device is liberated from seprmvr64 hell.
+Mini 4 (Wi-Fi) 17.1-17.7 support. Experimental. Fix Touch ID as well
