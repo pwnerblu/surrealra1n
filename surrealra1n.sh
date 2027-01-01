@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.4 beta 2"
+CURRENT_VERSION="v2.4 beta 3"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -876,6 +876,8 @@ elif [[ $dist == 3 ]]; then
     gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
     cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
     gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
+    gcc ipadmini4-ipados16-patches/metallibpatcher.c -o bin/metallibpatcher
+    gcc ipadmini4-ipados16-patches/dtmerge.c -o bin/dtmerge
     rm -rf "ipadmini4-ipados16-patches"
     #
     curl -L -o bin/dtree_patcher https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/dtree_patcher
@@ -1056,6 +1058,8 @@ elif [[ $dist == 4 ]]; then
     gcc ipadmini4-ipados16-patches/oscardpatcher.c -o bin/oscardpatcher
     cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
     gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
+    gcc ipadmini4-ipados16-patches/metallibpatcher.c -o bin/metallibpatcher
+    gcc ipadmini4-ipados16-patches/dtmerge.c -o bin/dtmerge
     rm -rf "ipadmini4-ipados16-patches"
     #
     curl -L -o bin/dtree_patcher https://github.com/LukeZGD/Semaphorin/raw/refs/heads/main/Darwin/dtree_patcher
@@ -3373,6 +3377,11 @@ else
         rd_tool="./bin/apfs-tool"
         rd_mode="755"
     fi
+    if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
+        libname="libimg4"
+    else
+        libname="libimage4"
+    fi
     if [[ -n $rd_tool ]]; then
         $rd_tool work/ramdisk.raw extract usr/sbin/asr work/asr
         ./bin/asr64_patcher work/asr work/asr_patched
@@ -3382,12 +3391,16 @@ else
         $rd_tool work/ramdisk.raw add work/asr_patched usr/sbin/asr
         $rd_tool work/ramdisk.raw chmod $rd_mode usr/sbin/asr
         #
-        $rd_tool work/ramdisk.raw extract usr/lib/libimg4.dylib work/libimg4.dylib
-        ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        $rd_tool work/ramdisk.raw extract usr/lib/$libname.dylib work/libimg4.dylib
+        if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
+            ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        else
+            ./bin/Kernel64Patcher3 work/libimg4.dylib work/libimg4.patch -we
+        fi
         ./bin/ldid -Swork/ents.plist work/libimg4.patch
-        $rd_tool work/ramdisk.raw rm usr/lib/libimg4.dylib
-        $rd_tool work/ramdisk.raw add work/libimg4.patch usr/lib/libimg4.dylib
-        $rd_tool work/ramdisk.raw chmod $rd_mode usr/lib/libimg4.dylib
+        $rd_tool work/ramdisk.raw rm usr/lib/$libname.dylib
+        $rd_tool work/ramdisk.raw add work/libimg4.patch usr/lib/$libname.dylib
+        $rd_tool work/ramdisk.raw chmod $rd_mode usr/lib/$libname.dylib
     elif [[ $ramdisk_fs == "APFS" ]]; then
         # DEPRECATED: linux-apfs-rw (only with --legacy-apfs-handling)
         echo "WARNING: Using DEPRECATED linux-apfs-rw to patch the restore ramdisk."
@@ -3402,12 +3415,16 @@ else
         cp -v work/asr_patched work/rdmnt/usr/sbin/asr
         chmod 755 work/rdmnt/usr/sbin/asr
         #
-        cp -v work/rdmnt/usr/lib/libimg4.dylib work/libimg4.dylib
-        ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        cp -v work/rdmnt/usr/lib/$libname.dylib work/libimg4.dylib
+        if [[ $VERSION == 16.* || $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
+            ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
+        else
+            ./bin/Kernel64Patcher3 work/libimg4.dylib work/libimg4.patch -we
+        fi
         ./bin/ldid -Swork/ents.plist work/libimg4.patch
-        rm -rf work/rdmnt/usr/lib/libimg4.dylib
-        cp -v work/libimg4.patch work/rdmnt/usr/lib/libimg4.dylib
-        chmod 755 work/rdmnt/usr/lib/libimg4.dylib
+        rm -rf work/rdmnt/usr/lib/$libname.dylib
+        cp -v work/libimg4.patch work/rdmnt/usr/lib/$libname.dylib
+        chmod 755 work/rdmnt/usr/lib/$libname.dylib
     else
         echo "[!] Unrecognized filesystem in restore ramdisk ($restore_ramdisk_dmg)."
         echo "    Expected an HFS+ (iOS 16.0.x) or APFS (iOS 16.1+) filesystem. Aborting for safety."
@@ -5132,19 +5149,33 @@ if [[ $VERSION == 16.3.1 ]]; then
     restore_ramdisk_dmg="tmp2/096-07503-008.dmg"
 elif [[ $VERSION == 16.4* || $VERSION == 16.5* || $VERSION == 16.6* ]]; then
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 108000000)
-elif [[ $VERSION == 17.0* ]]; then
+elif [[ $VERSION == 17.0* || $VERSION == 17.1* || $VERSION == 17.2* || $VERSION == 17.3* ]]; then
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 124000000)
+elif [[ $VERSION == 17.4 ]]; then
+    restore_ramdisk_dmg="tmp2/096-18092-354.dmg"
+elif [[ $VERSION == 17.4.1 ]]; then
+    restore_ramdisk_dmg="tmp2/096-18092-362.dmg"
+elif [[ $VERSION == 17.5* || $VERSION == 17.6* || $VERSION == 17.7* ]]; then
+    restore_ramdisk_dmg=$(find_dmg tmp2 largest 185000000)
 else
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 103000000)
 fi
-cryptex_os_dmg=$(find_dmg tmp2 largest 3300000000)
+# DeviceTree patching
+if [[ $VERSION != 16.* ]]; then
+    echo "iPadOS 17: DeviceTree patch"
+    ./bin/img4 -i tmp2/Firmware/all_flash/DeviceTree.j71bap.im4p -o work/DeviceTree2.raw
+    ./bin/img4 -i tmp1/Firmware/all_flash/$DEVICETREE -o work/DeviceTree.raw
+    ./bin/dtmerge work/DeviceTree.raw work/DeviceTree2.raw work/DeviceTree.patch
+    ./bin/img4 -i work/DeviceTree.patch -o tmp1/Firmware/all_flash/$DEVICETREE -A -T dtre
+fi
+cryptex_os_dmg=$(find_dmg tmp2 largest 3500000000)
 cryptex_app_dmg=$(find_dmg tmp2 smallest)
 rootfs_15_dmg=$(find_dmg tmp1 largest)
 rootfs_16_dmg=$(find_dmg tmp2 largest)
 rootfs_16_tv_dmg=$(find_dmg tmp3 largest)
 # Rootfs hax. Cryptex
 curl -L -o work/rootfs.dmg https://github.com/pwnerblu/extra-resources-ipad1/releases/download/1.0/template.dmg
-hdiutil resize -size 13000m work/rootfs.dmg
+hdiutil resize -size 14000m work/rootfs.dmg
 hdiutil attach $cryptex_os_dmg -mountpoint cryptexOS
 hdiutil attach $cryptex_app_dmg -mountpoint cryptexApp
 hdiutil attach $rootfs_16_dmg -mountpoint rootfs16base
@@ -5177,6 +5208,15 @@ fi
 sudo ./bin/ldid -S rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+if [[ $VERSION != 16.* ]]; then
+    # 17.x text shader reads before its glyph buffer, which restarts the GPU on A8
+    qc=rootfs16/System/Library/Frameworks/QuartzCore.framework/default.metallib
+    if ./bin/metallibpatcher $qc work/default.metallib; then
+        sudo cp -v work/default.metallib $qc
+        sudo chmod 644 $qc
+        sudo chown 0:0 $qc
+    fi
+fi
 sudo cp -av rootfs15/Library/Audio/Plug-Ins rootfs16/Library/Audio
 sudo cp -av rootfs15/System/Library/PrivateFrameworks/H6ISPServices.framework rootfs16/System/Library/PrivateFrameworks
 # needed for 16.2 and later
@@ -5207,16 +5247,72 @@ plutil -insert 'com\.apple\.security\.iokit-user-client-class' -xml '<array><str
 sudo ./bin/ldid -Icom.apple.lsd -Swork/ents.plist rootfs16/usr/libexec/lsd
 # I guess rootfs Hax done.
 if [[ $VERSION != 16.* ]]; then
-    # the 15.8 mini 4 jetsam limits block and starve services new in 17.x. use the J71b limits.
-    jetsam=rootfs16/System/Library/LaunchDaemons/com.apple.jetsamproperties
+    # the 15.8 mini 4 jetsam limits block and starve services new in 17.x. keep them as the base and add what 17.x needs from J71b (same RAM and screen).
+    cat > work/jetsammerge.py <<'PY'
+import plistlib, sys
+from collections import Counter
+old_path, new_path, out_path = sys.argv[1:4]
+with open(old_path, 'rb') as f: doc = plistlib.load(f)
+with open(new_path, 'rb') as f: new = plistlib.load(f)['Version4']
+old = doc['Version4']
+LIMITS = [a + b + 'MemoryLimit' for a in ('Active', 'Inactive') for b in ('Soft', 'Hard')]
+big = lambda v: float('inf') if v == -1 else v
+tables = lambda d: [(c, s, d[c][s]) for c in d for s in ('Default', 'Override') if s in d[c]]
+stats = Counter()
+
+# 17.x multiplied the priority numbers (4 became 40). read the factor from services both files know.
+ratios = Counter()
+for c, s, t in tables(old):
+    for n, e in t.items():
+        a, b = e.get('JetsamPriority'), new.get(c, {}).get(s, {}).get(n, {}).get('JetsamPriority')
+        if a and b: ratios[b / a] += 1
+scale, hits = ratios.most_common(1)[0]
+if scale != int(scale) or hits < sum(ratios.values()) * 0.9: sys.exit('jetsam: priority scale is unclear')
+for c, s, t in tables(old):
+    for n, e in t.items():
+        if scale > 1 and 0 < e.get('JetsamPriority', 0) <= 21:
+            e['JetsamPriority'] *= int(scale)
+            stats['priorities rescaled'] += 1
+        # 15.x refuses system XPC services it has no entry for, which blocks the new ones.
+        if n == 'Global' and e.get('ExecuteAllowed') is False: del e['ExecuteAllowed']
+
+for c, s, t in tables(new):
+    mine = old.setdefault(c, {}).setdefault(s, {})
+    for n, want in t.items():
+        if n not in mine:
+            mine[n] = want
+            stats['entries added'] += 1
+            continue
+        have = mine[n]
+        # a hard limit kills the process. where 17.x went without one, use its limits for that service.
+        if any(k in have and k not in want for k in LIMITS if 'Hard' in k):
+            for k in LIMITS: have.pop(k, None)
+            stats['services moved to 17.x limits'] += 1
+        for k, v in want.items():
+            if k not in have:
+                have[k] = v
+                stats['settings added'] += 1
+            elif (k in LIMITS or k == 'JetsamPriority') and big(v) > big(have[k]):
+                have[k] = v
+                stats['limits or priorities raised'] += 1
+with open(out_path, 'wb') as f: plistlib.dump(doc, f)
+print('jetsam: priorities x%d, ' % scale + ', '.join('%d %s' % (v, k) for k, v in stats.items()))
+PY
+    jetsam=System/Library/LaunchDaemons/com.apple.jetsamproperties
     for board in J96 J97; do
-        sudo cp -v $jetsam.J71b.plist $jetsam.$board.plist
-        sudo chmod 644 $jetsam.$board.plist
-        sudo chown 0:0 $jetsam.$board.plist
+        python3 work/jetsammerge.py rootfs15/$jetsam.$board.plist rootfs16/$jetsam.J71b.plist work/jetsam.$board.plist
+        sudo cp -v work/jetsam.$board.plist rootfs16/$jetsam.$board.plist
+        sudo chmod 644 rootfs16/$jetsam.$board.plist
+        sudo chown 0:0 rootfs16/$jetsam.$board.plist
     done
     # Some 17.x wallpapers will not load on mini 4 without this patch. Use mini 5 wallpapers when possible, as mini 5 has same screen size as the mini 4.
     sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
     sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/Lake~ipad.wallpaperCollection/Wallpapers/7560.Lake-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
+    # 17.7 passcode setup asks the SEP for Stolen Device Protection state, which the 15.x SEP lacks. use the older passcode sheet.
+    laflags=rootfs16/System/Library/FeatureFlags/Domain/LocalAuthentication.plist
+    if plutil -extract PasscodeChangeService.Enabled raw $laflags >/dev/null 2>&1; then
+        sudo plutil -replace PasscodeChangeService.Enabled -bool false $laflags
+    fi
 fi
 hdiutil detach rootfs16
 hdiutil detach rootfs15
@@ -5251,7 +5347,7 @@ rm -rf $rootfs_16_tv_dmg
 rm -rf $rootfs_15_dmg
 ./bin/img4 -i tmp3/kernelcache.release.j42d -o work/kernel.raw -e work/extra.bin
 ./bin/img4 -i tmp1/$KERNEL -o work/kernel-ipad.raw
-./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw
+./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw --biometric
 ./bin/trmdisable work/kernel-fun.raw work/kernel-fun2.raw
 ./bin/pmupatcher work/kernel-fun2.raw work/kernel.patch
 ./bin/sbxpatcher work/kernel.patch work/kernel-ipad5.raw work/kernel.patch1a
@@ -5364,7 +5460,6 @@ else
     echo "Device not detected in Recovery. Exiting"
     exit 1
 fi
-download_tvos13_sep
 APNONCE=$(./bin/irecovery -q 2>/dev/null | grep "^NONC:" | cut -d ':' -f2 | xargs)
 rm -rf "shsh"
 mkdir -p shsh
@@ -5380,7 +5475,7 @@ while true; do
     set +e
     sudo FUTURERESTORE_I_SOLEMNLY_SWEAR_THAT_I_AM_UP_TO_NO_GOOD=1 \
         ./futurerestore/futurerestore -t $SHSH_PATH \
-        --sep $sep_path --sep-manifest $manifest_path \
+        --latest-sep \
         --custom-latest $LATEST_VERSION \
         $updatebb_flag $rsep_flag $restoredir/custom.ipsw
     EXIT_CODE=$?
@@ -5797,32 +5892,30 @@ fi
 clear
 echo "$INFO_TEXT"
 echo ""
-echo "iPad mini 4 iPadOS 16/17.0 is a tethered upgrade and has many broken device features."
+echo "iPad mini 4 iPadOS 16/17 is a tethered upgrade and has many broken device features."
 echo "Not recommended to do unless you know what you are doing! Not for end-users!"
 echo "If you are just looking to boot the device, use the Just Boot option instead."
-echo "After installing iPadOS 16/17.0, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
+echo "After installing iPadOS 16/17, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
+echo "iPadOS 17 support is really experimental, it has a lot of issues."
 echo ""
 echo "Options:"
 echo ""
-echo "1. Select Target IPSW (iPad 6 16.x/17.0)"
+echo "1. Select Target IPSW (iPad 6 16.x/17.x)"
 echo "2. Select Base IPSW (iPad mini 4 $LATEST_VERSION)"
-echo "3. Select Donor IPSW (Apple TV 4 16.x/17.0)"
-echo "4. Install iPadOS 16 / 17.0"
+echo "3. Select Donor IPSW (Apple TV 4 16.x/17.x)"
+echo "4. Install iPadOS 16 / 17"
 echo "5. Back"
 read -p "Please input an option (1-4): " mini4_opts_16
 if [[ $mini4_opts_16 == 1 ]]; then
     override_because_mini4_16="1" # set this to 1.
     ipsw_selector target
-    if [[ $VERSION != 16.* && $VERSION != 17.0 ]]; then
-        echo "iPadOS 16 or 17.0 IPSW is required"
+    if [[ $VERSION != 16.* && $VERSION != 17.* ]]; then
+        echo "iPadOS 16 or 17 IPSW is required"
         exit 1
     fi
     if [[ $VERSION == 16.7* ]]; then
         echo "iPadOS 16.7.x support has not been tested, so it is disabled."
         exit 1
-    elif [[ $VERSION == 17.0 ]]; then
-        echo "iPadOS 17.0 support is really experimental, it has a lot of issues."
-        read -p "Press enter to continue"
     fi
     opts_menu_mini4_ipados16
 elif [[ $mini4_opts_16 == 2 ]]; then
@@ -5836,7 +5929,14 @@ elif [[ $mini4_opts_16 == 3 ]]; then
         ! ( $VERSION_DONOR == 16.4 && $VERSION == 16.4* ) &&
         ! ( $VERSION_DONOR == 16.5 && $VERSION == 16.5* ) &&
         ! ( $VERSION_DONOR == 16.6 && $VERSION == 16.6* ) &&
-        ! ( $VERSION_DONOR == 16.6 && $VERSION == 16.7* ) ]]; then
+        ! ( $VERSION_DONOR == 16.6 && $VERSION == 16.7* ) &&
+        ! ( $VERSION_DONOR == 17.0 && $VERSION == 17.0* ) &&
+        ! ( $VERSION_DONOR == 17.1 && $VERSION == 17.1* ) &&
+        ! ( $VERSION_DONOR == 17.3 && $VERSION == 17.3* ) &&
+        ! ( $VERSION_DONOR == 17.4 && $VERSION == 17.4* ) &&
+        ! ( $VERSION_DONOR == 17.5 && $VERSION == 17.5* ) &&
+        ! ( $VERSION_DONOR == 17.6 && $VERSION == 17.6* ) &&
+        ! ( $VERSION_DONOR == 17.6 && $VERSION == 17.7* ) ]]; then
         echo "Donor version must match your target version!"
         exit 1
     fi
@@ -6043,7 +6143,7 @@ echo "3. Restore to 10.3.3 untethered (some A7 devices only)"
 echo "4. Just Boot"
 if [[ $IDENTIFIER == iPad5,1 ]]; then
     # add special option
-    echo "5. Install iPadOS 16 / 17.0"
+    echo "5. Install iPadOS 16 / 17"
     echo "6. Back"
     read -p "Please input an option (1-6): " restore_options
 elif [[ $IDENTIFIER == iPod7,1 ]]; then
