@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.4 beta 3"
+CURRENT_VERSION="v2.4 beta 4"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -863,13 +863,14 @@ elif [[ $dist == 3 ]]; then
     curl -L -o kerneldiff.c https://gist.githubusercontent.com/pwnerblu/46021f9d633d579bf9e950f66679e37c/raw/93fc81591cfb4b04b5fab13144f68d877a42769d/kerneldiff.c
     gcc kerneldiff.c -o bin/kerneldiff2
     rm -rf kerneldiff.c
-    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches -b ios17-work
+    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches -b ios18-work
     gcc ipadmini4-ipados16-patches/pmuhax.c -o bin/pmupatcher
     gcc ipadmini4-ipados16-patches/sandboxpatcher.c -o bin/sbxpatcher
     gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
     gcc ipadmini4-ipados16-patches/agxextractor17.c -o bin/agxextractor17
+    gcc ipadmini4-ipados16-patches/agxextractor18.c -o bin/agxextractor18
     gcc ipadmini4-ipados16-patches/trustcachefix.c -o bin/trustcachefix
     gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
     gcc ipadmini4-ipados16-patches/locationdpatcher.c -o bin/locationdpatcher
@@ -877,6 +878,7 @@ elif [[ $dist == 3 ]]; then
     cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
     gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
     gcc ipadmini4-ipados16-patches/metallibpatcher.c -o bin/metallibpatcher
+    gcc ipadmini4-ipados16-patches/passcodepatcher.c -o bin/passcodepatcher
     gcc ipadmini4-ipados16-patches/dtmerge.c -o bin/dtmerge
     rm -rf "ipadmini4-ipados16-patches"
     #
@@ -1045,13 +1047,14 @@ elif [[ $dist == 4 ]]; then
     curl -L -o kerneldiff.c https://gist.githubusercontent.com/pwnerblu/46021f9d633d579bf9e950f66679e37c/raw/93fc81591cfb4b04b5fab13144f68d877a42769d/kerneldiff.c
     gcc kerneldiff.c -o bin/kerneldiff2
     rm -rf kerneldiff.c
-    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches -b ios17-work
+    git clone https://github.com/pwnerblu/ipadmini4-ipados16-patches -b ios18-work
     gcc ipadmini4-ipados16-patches/pmuhax.c -o bin/pmupatcher
     gcc ipadmini4-ipados16-patches/sandboxpatcher.c -o bin/sbxpatcher
     gcc ipadmini4-ipados16-patches/touch-kextfix.c -o bin/mtkextpatcher
     gcc ipadmini4-ipados16-patches/wlanhashfix.c -o bin/wlanhashfix
     gcc ipadmini4-ipados16-patches/agxextractor.c -o bin/agxextractor
     gcc ipadmini4-ipados16-patches/agxextractor17.c -o bin/agxextractor17
+    gcc ipadmini4-ipados16-patches/agxextractor18.c -o bin/agxextractor18
     gcc ipadmini4-ipados16-patches/trustcachefix.c -o bin/trustcachefix
     gcc ipadmini4-ipados16-patches/trm.c -o bin/trmdisable
     gcc ipadmini4-ipados16-patches/locationdpatcher.c -o bin/locationdpatcher
@@ -1059,6 +1062,7 @@ elif [[ $dist == 4 ]]; then
     cc -O2 -Wall -Wextra -Werror ipadmini4-ipados16-patches/launchdhax.c -framework CoreFoundation -o bin/oscarlaunchd
     gcc ipadmini4-ipados16-patches/kextport/kextport-tvos.c -o bin/kextport-tvos
     gcc ipadmini4-ipados16-patches/metallibpatcher.c -o bin/metallibpatcher
+    gcc ipadmini4-ipados16-patches/passcodepatcher.c -o bin/passcodepatcher
     gcc ipadmini4-ipados16-patches/dtmerge.c -o bin/dtmerge
     rm -rf "ipadmini4-ipados16-patches"
     #
@@ -3755,7 +3759,7 @@ fi
 sleep 5
 echo "Sending iBEC"
 ./bin/irecovery -f $bootdir/iBEC.img4
-if [[ $IDENTIFIER == iPad5* && $VERSION == 16.* || $VERSION == 17.* ]]; then
+if [[ $IDENTIFIER == iPad5* && $VERSION == 16.* || $VERSION == 17.* || $VERSION == 18.* ]]; then
     echo "Device should now boot"
     exit 0
 fi
@@ -5157,25 +5161,53 @@ elif [[ $VERSION == 17.4.1 ]]; then
     restore_ramdisk_dmg="tmp2/096-18092-362.dmg"
 elif [[ $VERSION == 17.5* || $VERSION == 17.6* || $VERSION == 17.7* ]]; then
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 185000000)
+elif [[ $VERSION == 18.0 ]]; then
+    restore_ramdisk_dmg=$(find_dmg tmp2 largest 133000000)
 else
     restore_ramdisk_dmg=$(find_dmg tmp2 largest 103000000)
 fi
 # DeviceTree patching
 if [[ $VERSION != 16.* ]]; then
-    echo "iPadOS 17: DeviceTree patch"
-    ./bin/img4 -i tmp2/Firmware/all_flash/DeviceTree.j71bap.im4p -o work/DeviceTree2.raw
+    echo "iPadOS 17 and 18: DeviceTree patch"
+    if [[ $VERSION == 17.* ]]; then
+        dt_use="tmp2/Firmware/all_flash/DeviceTree.j71bap.im4p"
+    else
+        dt_use="tmp2/Firmware/all_flash/DeviceTree.j171ap.im4p"
+    fi
+    ./bin/img4 -i $dt_use -o work/DeviceTree2.raw
     ./bin/img4 -i tmp1/Firmware/all_flash/$DEVICETREE -o work/DeviceTree.raw
     ./bin/dtmerge work/DeviceTree.raw work/DeviceTree2.raw work/DeviceTree.patch
     ./bin/img4 -i work/DeviceTree.patch -o tmp1/Firmware/all_flash/$DEVICETREE -A -T dtre
 fi
-cryptex_os_dmg=$(find_dmg tmp2 largest 3500000000)
+if [[ $VERSION == 16.* || $VERSION == 17.* ]]; then
+    cryptex_os_dmg=$(find_dmg tmp2 largest 3500000000)
+    rootfs_16_dmg=$(find_dmg tmp2 largest)
+    rootfs_16_tv_dmg=$(find_dmg tmp3 largest)
+    resize_size="14000m"
+else
+    # 18.x uses AEA encryption for the filesystems, so adapt here.
+    cryptex_os_dmg=$(find_dmg_arm64e tmp2 largest 3500000000)
+    rootfs_16_dmg=$(find_dmg_arm64e tmp2 largest)
+    rootfs_16_tv_dmg=$(find_dmg_arm64e tmp3 largest)
+    resize_size="15000m"
+fi
 cryptex_app_dmg=$(find_dmg tmp2 smallest)
 rootfs_15_dmg=$(find_dmg tmp1 largest)
-rootfs_16_dmg=$(find_dmg tmp2 largest)
-rootfs_16_tv_dmg=$(find_dmg tmp3 largest)
 # Rootfs hax. Cryptex
+if [[ $VERSION == 18.* ]]; then
+    # before the hax starts, get started extracting AEA archives
+    ./bin/apfs-tool $rootfs_16_dmg -k 'UUUSWqgLMiM/gPZsX38MWtcD4mmldRrjyhUTj46xDXU=' raw work/rootfs2.dmg -c
+    rm -rf $rootfs_16_dmg
+    ./bin/apfs-tool $rootfs_16_tv_dmg -k 'dMTtVe+DvGOUajE2KxZV/0UUbiD7eoCkNzpUzCJjv8A=' raw work/rootfstv.dmg -c
+    rm -rf $rootfs_16_tv_dmg
+    ./bin/apfs-tool $cryptex_os_dmg -k 'D8N/lkS0mFSplenw5CwWEKxTLs750E1Tg0RxxWSG768=' raw work/cryptexos.dmg -c
+    rm -rf $cryptex_os_dmg
+    rootfs_16_dmg="work/rootfs2.dmg"
+    rootfs_16_tv_dmg="work/rootfstv.dmg"
+    cryptex_os_dmg="work/cryptexos.dmg"
+fi
 curl -L -o work/rootfs.dmg https://github.com/pwnerblu/extra-resources-ipad1/releases/download/1.0/template.dmg
-hdiutil resize -size 14000m work/rootfs.dmg
+hdiutil resize -size $resize_size work/rootfs.dmg
 hdiutil attach $cryptex_os_dmg -mountpoint cryptexOS
 hdiutil attach $cryptex_app_dmg -mountpoint cryptexApp
 hdiutil attach $rootfs_16_dmg -mountpoint rootfs16base
@@ -5202,13 +5234,15 @@ sudo cp -av rootfs15/usr/share/firmware/wifi rootfs16/usr/share/firmware
 sudo cp -av rootfs16tv/System/Library/Extensions/AGXMetalA8.bundle rootfs16/System/Library/Extensions
 if [[ $VERSION == 16.* ]]; then
     sudo ./bin/agxextractor rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+elif [[ $VERSION == 18.* ]]; then
+    sudo ./bin/agxextractor18 rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 else
     sudo ./bin/agxextractor17 rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 fi
 sudo ./bin/ldid -S rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
 sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
-if [[ $VERSION != 16.* ]]; then
+if [[ $VERSION == 17.* || $VERSION == 18.* ]]; then
     # 17.x text shader reads before its glyph buffer, which restarts the GPU on A8
     qc=rootfs16/System/Library/Frameworks/QuartzCore.framework/default.metallib
     if ./bin/metallibpatcher $qc work/default.metallib; then
@@ -5229,6 +5263,12 @@ if [[ $VERSION != 16.1* ]]; then
     sudo chmod 755 rootfs16/usr/libexec/locationd
     sudo chown 0:0 rootfs16/usr/libexec/locationd
 fi
+if [[ $VERSION == 18.* ]]; then
+    # 18.x has EventTimingProfiles, use J171 ones
+    sudo ln -s J171.Default.plist rootfs16/System/Library/EventTimingProfiles/J96.Default.plist
+    sudo ln -s J171.Touch.plist rootfs16/System/Library/EventTimingProfiles/J96.Touch.plist
+    sudo ln -s J171.Pencil.plist rootfs16/System/Library/EventTimingProfiles/J96.Pencil.plist
+fi
 # rotation
 echo "oscar"
 sudo cp -v rootfs15/usr/libexec/oscard rootfs16/usr/libexec/oscard
@@ -5247,7 +5287,7 @@ plutil -insert 'com\.apple\.security\.iokit-user-client-class' -xml '<array><str
 sudo ./bin/ldid -Icom.apple.lsd -Swork/ents.plist rootfs16/usr/libexec/lsd
 # I guess rootfs Hax done.
 if [[ $VERSION != 16.* ]]; then
-    # the 15.8 mini 4 jetsam limits block and starve services new in 17.x. keep them as the base and add what 17.x needs from J71b (same RAM and screen).
+    # the 15.8 mini 4 jetsam limits block and starve services new in 17.x/18.x. keep them as the base and add what 17.x needs from J71b (for 18.x, J171).
     cat > work/jetsammerge.py <<'PY'
 import plistlib, sys
 from collections import Counter
@@ -5300,18 +5340,38 @@ print('jetsam: priorities x%d, ' % scale + ', '.join('%d %s' % (v, k) for k, v i
 PY
     jetsam=System/Library/LaunchDaemons/com.apple.jetsamproperties
     for board in J96 J97; do
-        python3 work/jetsammerge.py rootfs15/$jetsam.$board.plist rootfs16/$jetsam.J71b.plist work/jetsam.$board.plist
+        if [[ $VERSION == 17.* ]]; then
+            python3 work/jetsammerge.py rootfs15/$jetsam.$board.plist rootfs16/$jetsam.J71b.plist work/jetsam.$board.plist
+        else
+            python3 work/jetsammerge.py rootfs15/$jetsam.$board.plist rootfs16/$jetsam.J171.plist work/jetsam.$board.plist
+        fi
         sudo cp -v work/jetsam.$board.plist rootfs16/$jetsam.$board.plist
         sudo chmod 644 rootfs16/$jetsam.$board.plist
         sudo chown 0:0 rootfs16/$jetsam.$board.plist
     done
     # Some 17.x wallpapers will not load on mini 4 without this patch. Use mini 5 wallpapers when possible, as mini 5 has same screen size as the mini 4.
-    sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
-    sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/Lake~ipad.wallpaperCollection/Wallpapers/7560.Lake-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
-    # 17.7 passcode setup asks the SEP for Stolen Device Protection state, which the 15.x SEP lacks. use the older passcode sheet.
+    if [[ $VERSION == 17.* ]]; then
+        sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
+        sudo plutil -insert productTypes -string "$IDENTIFIER" -append rootfs16/Library/Wallpaper/Collections/Lake~ipad.wallpaperCollection/Wallpapers/7560.Lake-768w-1024h@2x~ipad.wallpaper/Wallpaper.plist
+    fi
+    # 17.7/18.0 passcode setup asks the SEP for Stolen Device Protection state, which the 15.x SEP lacks. use the older passcode sheet.
     laflags=rootfs16/System/Library/FeatureFlags/Domain/LocalAuthentication.plist
-    if plutil -extract PasscodeChangeService.Enabled raw $laflags >/dev/null 2>&1; then
-        sudo plutil -replace PasscodeChangeService.Enabled -bool false $laflags
+    # 17.7 uses PasscodeChangeService, 18.x uses DimpleKey_PassChange.
+    for flag in PasscodeChangeService DimpleKey_PassChange; do
+        if plutil -extract $flag.Enabled raw $laflags >/dev/null 2>&1; then
+            sudo plutil -replace $flag.Enabled -bool false $laflags
+        fi
+    done
+    # 18.x makes post-quantum iMessage keys in the SEP, which the 15.x SEP can't do. use software keys.
+    mpflags=rootfs16/System/Library/FeatureFlags/Domain/MessageProtection.plist
+    for flag in KyberInTheSEPRegisteredKeys KyberInTheSEPRatchetingKeys; do
+        if plutil -extract $flag xml1 -o /dev/null $mpflags >/dev/null 2>&1; then
+            sudo plutil -replace $flag -json '{"Enabled":false}' $mpflags
+        fi
+    done
+    # 18.x passcode removal also needs Stolen Device Protection in the SEP, and has no flag. use the older passcode sheet.
+    if [[ $VERSION == 18.* ]]; then
+        sudo ./bin/passcodepatcher rootfs16/System/Library/Caches/com.apple.dyld || exit 1
     fi
 fi
 hdiutil detach rootfs16
@@ -5336,13 +5396,20 @@ hdiutil detach cryptexApp
 ./bin/apfs-tool work/ramdisk.raw rm usr/local/bin/restored_external
 ./bin/apfs-tool work/ramdisk.raw add work/restored_patch usr/local/bin/restored_external
 ./bin/apfs-tool work/ramdisk.raw chmod 755 usr/local/bin/restored_external
+if [[ $VERSION == 18.* ]]; then
+    # the T7000 kernel panics if driverkitd runs while -restore is set
+    ./bin/apfs-tool work/ramdisk.raw rm System/Library/LaunchDaemons/com.apple.driverkitd.plist
+fi
 ./bin/img4 -i work/ramdisk.raw -o $restore_ramdisk_dmg_15 -A -T rdsk
 if [[ $VERSION == 16.* ]]; then
     ./bin/img4 -i tmp2/kernelcache.release.ipad6f -o work/kernel-ipad5.raw
-else
+elif [[ $VERSION == 17.* ]]; then
     ./bin/img4 -i tmp2/kernelcache.release.ipad7b -o work/kernel-ipad5.raw
+else
+    ./bin/img4 -i tmp2/kernelcache.release.ipad7c -o work/kernel-ipad5.raw
 fi
 rm -rf tmp2
+rm -rf work/cryptexos.dmg
 rm -rf $rootfs_16_tv_dmg
 rm -rf $rootfs_15_dmg
 ./bin/img4 -i tmp3/kernelcache.release.j42d -o work/kernel.raw -e work/extra.bin
@@ -5416,9 +5483,6 @@ echo "1. Touch ID does not work"
 echo "2. Potentially other issues. Jailbreaking will not work either"
 echo "3. Camera is not fully working. On iPadOS 17 the camera does not work at all."
 read -p "Press enter to continue"
-dfu_helper
-pwn_device
-det_rsep_flag
 restoredir="restorefiles/$IDENTIFIER/$VERSION"
 if [[ ! -f "$restoredir/custom.ipsw" ]] && [[ ! -f "$restoredir/ramdisk.im4p" ]] && [[ ! -f "$restoredir/kernel.im4p" ]]; then
     echo "Restore files does not exist, making new ones"
@@ -5431,6 +5495,9 @@ else
         build_mini4_custom_restore
     fi
 fi
+dfu_helper
+pwn_device
+det_rsep_flag
 #
 unzip -j $restoredir/custom.ipsw Firmware/dfu/$IBSS -d work
 unzip -j $restoredir/custom.ipsw Firmware/dfu/$IBEC -d work
@@ -5461,9 +5528,14 @@ else
     exit 1
 fi
 APNONCE=$(./bin/irecovery -q 2>/dev/null | grep "^NONC:" | cut -d ':' -f2 | xargs)
+SEPNONCE=$(./bin/irecovery -q 2>/dev/null | grep "^SNON:" | cut -d ':' -f2 | xargs) || true
+if [[ -z $SEPNONCE ]]; then
+    echo "Could not read the SEP nonce. Exiting"
+    exit 1
+fi
 rm -rf "shsh"
 mkdir -p shsh
-sudo ./bin/tsschecker -d $IDENTIFIER -s -e $ECID -i $LATEST_VERSION --save-path shsh --apnonce $APNONCE -b
+sudo ./bin/tsschecker -d $IDENTIFIER -s -e $ECID -i $LATEST_VERSION --save-path shsh --apnonce $APNONCE --sepnonce $SEPNONCE -b
 # Find the .shsh2 file in the shsh directory
 SHSH_PATH=$(find shsh -type f -name "*.shsh2" | head -n 1)
 if [[ -z "$SHSH_PATH" ]]; then
@@ -5471,6 +5543,67 @@ if [[ -z "$SHSH_PATH" ]]; then
     exit 1
 fi
 ./bin/img4tool -s "$SHSH_PATH" -e -m "$IDENTIFIER-im4m"
+if [[ $VERSION == 18.* ]]; then
+    im4m="$IDENTIFIER-im4m"
+    # unpack first: restored only waits 120 seconds for the host
+    sudo rm -rf "$restoredir/custom" work/rd
+    mkdir -p work/rd
+    unzip -q "$restoredir/custom.ipsw" -d "$restoredir/custom"
+    for c in RestoreRamDisk:rdsk RestoreTrustCache:rtsc RestoreDeviceTree:rdtr RestoreKernelCache:rkrn; do
+        path=$(/usr/bin/python3 - "$restoredir/custom/BuildManifest.plist" "$IDENTIFIER" ${c%%:*} <<'PY'
+import plistlib, sys
+board = {'iPad5,1': 'j96ap', 'iPad5,2': 'j97ap'}[sys.argv[2]]
+for i in plistlib.load(open(sys.argv[1], 'rb'))['BuildIdentities']:
+    if i['Info']['DeviceClass'] == board and i['Info']['RestoreBehavior'] == 'Erase':
+        print(i['Manifest'][sys.argv[3]]['Info']['Path'])
+        break
+PY
+)
+        ./bin/img4 -i "$restoredir/custom/$path" -o work/rd/${c%%:*}.img4 -M $im4m -T ${c##*:}
+    done
+    # iBEC only accepts images with the ticket it was booted with,
+    # so boot it again with the saved ticket
+    ./bin/img4 -i work/$IBEC -o work/rd/iBEC.img4 -M $im4m -T ibec
+    ./bin/irecovery -f work/rd/iBEC.img4
+    sleep 2
+    ./bin/irecovery -c go
+    sleep 10
+    MODE=$(./bin/irecovery -q 2>/dev/null | grep "^MODE:" | cut -d ':' -f2 | xargs) || true
+    if [[ $MODE != Recovery ]]; then
+        echo "Device did not come back in Recovery after the second iBEC. Exiting"
+        exit 1
+    fi
+    NEWNONCE=$(./bin/irecovery -q 2>/dev/null | grep "^NONC:" | cut -d ':' -f2 | xargs) || true
+    if [[ $NEWNONCE != $APNONCE ]]; then
+        echo "Warning: nonce changed from $APNONCE to $NEWNONCE"
+    fi
+    NEWSEP=$(./bin/irecovery -q 2>/dev/null | grep "^SNON:" | cut -d ':' -f2 | xargs) || true
+    if [[ $NEWSEP != $SEPNONCE ]]; then
+        echo "SEP nonce changed from $SEPNONCE to $NEWSEP. Exiting before the ramdisk"
+        exit 1
+    fi
+    ./bin/irecovery -c "setenv auto-boot false"
+    ./bin/irecovery -c "saveenv"
+    ./bin/irecovery -f work/rd/RestoreRamDisk.img4
+    ./bin/irecovery -c ramdisk
+    sleep 2
+    ./bin/irecovery -f work/rd/RestoreTrustCache.img4
+    ./bin/irecovery -c firmware
+    ./bin/irecovery -f work/rd/RestoreDeviceTree.img4
+    ./bin/irecovery -c devicetree
+    ./bin/irecovery -f work/rd/RestoreKernelCache.img4
+    ./bin/irecovery -c bootx
+    echo "Waiting for restore mode"
+    sleep 15
+    if sudo LD_LIBRARY_PATH="lib" ./bin/idevicerestore -ey -R -i $ECID -T $im4m "$restoredir/custom"; then
+        echo "Restore has completed! Read above if there are any errors"
+        make_boot_files_ipados16_mini4
+        exit 0
+    else
+        echo "idevicerestore failed"
+        exit 1
+    fi
+fi
 while true; do
     set +e
     sudo FUTURERESTORE_I_SOLEMNLY_SWEAR_THAT_I_AM_UP_TO_NO_GOOD=1 \
@@ -5892,25 +6025,25 @@ fi
 clear
 echo "$INFO_TEXT"
 echo ""
-echo "iPad mini 4 iPadOS 16/17 is a tethered upgrade and has many broken device features."
+echo "iPad mini 4 iPadOS 16/17/18 is a tethered upgrade and has many broken device features."
 echo "Not recommended to do unless you know what you are doing! Not for end-users!"
 echo "If you are just looking to boot the device, use the Just Boot option instead."
-echo "After installing iPadOS 16/17, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
-echo "iPadOS 17 support is really experimental, it has a lot of issues."
+echo "After installing iPadOS 16/17/18, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
+echo "iPadOS 17 and 18 support is really experimental, it has a lot of issues."
 echo ""
 echo "Options:"
 echo ""
-echo "1. Select Target IPSW (iPad 6 16.x/17.x)"
+echo "1. Select Target IPSW (iPad 6 16.x/17.x, iPad 7 18.0)"
 echo "2. Select Base IPSW (iPad mini 4 $LATEST_VERSION)"
-echo "3. Select Donor IPSW (Apple TV 4 16.x/17.x)"
-echo "4. Install iPadOS 16 / 17"
+echo "3. Select Donor IPSW (Apple TV 4 16.x/17.x/18.0)"
+echo "4. Install iPadOS 16 / 17 / 18.0"
 echo "5. Back"
 read -p "Please input an option (1-4): " mini4_opts_16
 if [[ $mini4_opts_16 == 1 ]]; then
     override_because_mini4_16="1" # set this to 1.
     ipsw_selector target
-    if [[ $VERSION != 16.* && $VERSION != 17.* ]]; then
-        echo "iPadOS 16 or 17 IPSW is required"
+    if [[ $VERSION != 16.* && $VERSION != 17.* && $VERSION != 18.0 ]]; then
+        echo "iPadOS 16, 17 or 18.0 IPSW is required"
         exit 1
     fi
     if [[ $VERSION == 16.7* ]]; then
@@ -6143,7 +6276,7 @@ echo "3. Restore to 10.3.3 untethered (some A7 devices only)"
 echo "4. Just Boot"
 if [[ $IDENTIFIER == iPad5,1 ]]; then
     # add special option
-    echo "5. Install iPadOS 16 / 17"
+    echo "5. Install iPadOS 16 / 17 / 18.0"
     echo "6. Back"
     read -p "Please input an option (1-6): " restore_options
 elif [[ $IDENTIFIER == iPod7,1 ]]; then
