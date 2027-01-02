@@ -1,5 +1,5 @@
-v2.4 beta 4
+v2.4 beta 5
 
 RELEASE NOTES:
 
-Mini 4 (Wi-Fi) experimental iPadOS 18 upgrade support. Only 18.0 at the moment, but more 18 versions can be supported in the future.
+iPad Air 2 (Wi-Fi only model) experimental iPadOS 16.1.x tethered upgrade support.
