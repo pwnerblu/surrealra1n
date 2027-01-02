@@ -1,5 +1,5 @@
 #!/bin/bash
-CURRENT_VERSION="v2.4 beta 4"
+CURRENT_VERSION="v2.4 beta 5"
 
 if [ "$EUID" -eq 0 ]; then
   echo "ERROR: Do not run this script with sudo or as root."
@@ -5227,21 +5227,39 @@ sudo rsync -av cryptexOS/ rootfs16/System/Cryptexes/OS
 sudo rsync -av cryptexApp/ rootfs16/System/Cryptexes/App
 sudo mv -v rootfs16/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Caches/com.apple.dyld
 # More hax. mini 4 specific files, remove dext.
-sudo find rootfs15 -iregex '.*j9[6-7].*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs15(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs15/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs16/${dirname}"; cp -anv "{}" "rootfs16/${dirname}/${filename}";' \;
+if [[ $IDENTIFIER == iPad5,1 ]]; then
+    sudo find rootfs15 -iregex '.*j9[6-7].*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs15(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs15/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs16/${dirname}"; cp -anv "{}" "rootfs16/${dirname}/${filename}";' \;
+else
+    sudo find rootfs15 -iregex '.*j8[1-2].*' -type f -exec /bin/sh -c 'dirname="$(echo "{}" | sed -E '\''s|^rootfs15(/.+)/.+$|\1|'\'')"; filename="$(echo "{}" | sed -E '\''s|rootfs15/.+/(.+)$|\1|'\'')"; mkdir -p "rootfs16/${dirname}"; cp -anv "{}" "rootfs16/${dirname}/${filename}";' \;
+fi
 sudo rm -rf rootfs16/System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext
 sudo cp -av rootfs15/usr/share/firmware/wifi rootfs16/usr/share/firmware
 # GPU accel fix.
-sudo cp -av rootfs16tv/System/Library/Extensions/AGXMetalA8.bundle rootfs16/System/Library/Extensions
-if [[ $VERSION == 16.* ]]; then
-    sudo ./bin/agxextractor rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
-elif [[ $VERSION == 18.* ]]; then
-    sudo ./bin/agxextractor18 rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+if [[ $IDENTIFIER == iPad5,1 ]]; then
+    agx=AGXMetalA8
+    agx_src=rootfs16tv
 else
-    sudo ./bin/agxextractor17 rootfs16tv/System/Library/Caches/com.apple.dyld rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+    # Air 2 (A8X): no 16.x build of this driver exists, take it from iPadOS 15.8
+    agx=AGXMetalA8X
+    agx_src=rootfs15
+    if [[ $VERSION != 16.* ]]; then
+        echo "iPad Air 2 GPU acceleration is only supported on iPadOS 16 for now."
+        exit 1
+    fi
 fi
-sudo ./bin/ldid -S rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
-sudo chmod 755 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
-sudo chown 0:0 rootfs16/System/Library/Extensions/AGXMetalA8.bundle/AGXMetalA8
+agx_path=System/Library/Extensions/$agx.bundle
+if [[ $VERSION == 16.* ]]; then
+    agx_tool=agxextractor
+elif [[ $VERSION == 18.* ]]; then
+    agx_tool=agxextractor18
+else
+    agx_tool=agxextractor17
+fi
+sudo cp -av $agx_src/$agx_path rootfs16/System/Library/Extensions
+sudo ./bin/$agx_tool -i /$agx_path/$agx $agx_src/System/Library/Caches/com.apple.dyld rootfs16/$agx_path/$agx || exit 1
+sudo ./bin/ldid -S rootfs16/$agx_path/$agx
+sudo chmod 755 rootfs16/$agx_path/$agx
+sudo chown 0:0 rootfs16/$agx_path/$agx
 if [[ $VERSION == 17.* || $VERSION == 18.* ]]; then
     # 17.x text shader reads before its glyph buffer, which restarts the GPU on A8
     qc=rootfs16/System/Library/Frameworks/QuartzCore.framework/default.metallib
@@ -5414,11 +5432,23 @@ rm -rf $rootfs_16_tv_dmg
 rm -rf $rootfs_15_dmg
 ./bin/img4 -i tmp3/kernelcache.release.j42d -o work/kernel.raw -e work/extra.bin
 ./bin/img4 -i tmp1/$KERNEL -o work/kernel-ipad.raw
-./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw --biometric
+if [[ $IDENTIFIER == iPad5,1 ]]; then
+    ./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw --biometric
+else
+    ./bin/kextport-tvos work/kernel.raw work/kernel-ipad.raw work/kernel-ipad5.raw work/kernel-fun.raw --biometric --t7001
+fi
 ./bin/trmdisable work/kernel-fun.raw work/kernel-fun2.raw
-./bin/pmupatcher work/kernel-fun2.raw work/kernel.patch
+if [[ $IDENTIFIER != iPad5,1 && $VERSION == 16.* ]]; then
+    ./bin/pmupatcher --air2 work/kernel-fun2.raw work/kernel.patch || exit 1
+else
+    ./bin/pmupatcher work/kernel-fun2.raw work/kernel.patch
+fi
 ./bin/sbxpatcher work/kernel.patch work/kernel-ipad5.raw work/kernel.patch1a
-./bin/mtkextpatcher work/kernel.patch1a work/kernel.patch2
+if [[ $IDENTIFIER == iPad5,1 ]]; then
+    ./bin/mtkextpatcher work/kernel.patch1a work/kernel.patch2
+else
+    ./bin/mtkextpatcher --air2 work/kernel.patch1a work/kernel.patch2
+fi
 ./bin/wlanhashfix work/kernel.patch2 work/kernel-ipad.raw work/kernel.patch3
 if [[ $VERSION == 16.* ]]; then
     ./bin/KPlooshFinder work/kernel.patch3 work/kernel.patch4
@@ -5479,7 +5509,7 @@ fi
 
 
 echo "Here is the following known issues:"
-echo "1. Touch ID does not work"
+echo "1. There may be some general issues."
 echo "2. Potentially other issues. Jailbreaking will not work either"
 echo "3. Camera is not fully working. On iPadOS 17 the camera does not work at all."
 read -p "Press enter to continue"
@@ -6025,7 +6055,8 @@ fi
 clear
 echo "$INFO_TEXT"
 echo ""
-echo "iPad mini 4 iPadOS 16/17/18 is a tethered upgrade and has many broken device features."
+echo "iPad mini 4/iPad Air 2 iPadOS 16/17/18 is a tethered upgrade and has many broken device features."
+echo "iPad Air 2 support is really experimental and only supports iPadOS 16.1.x right now."
 echo "Not recommended to do unless you know what you are doing! Not for end-users!"
 echo "If you are just looking to boot the device, use the Just Boot option instead."
 echo "After installing iPadOS 16/17/18, you need to do a full restore back to iPadOS 15 if you want to use iPadOS 15 again."
@@ -6034,7 +6065,7 @@ echo ""
 echo "Options:"
 echo ""
 echo "1. Select Target IPSW (iPad 6 16.x/17.x, iPad 7 18.0)"
-echo "2. Select Base IPSW (iPad mini 4 $LATEST_VERSION)"
+echo "2. Select Base IPSW (iPad mini 4/Air 2 $LATEST_VERSION)"
 echo "3. Select Donor IPSW (Apple TV 4 16.x/17.x/18.0)"
 echo "4. Install iPadOS 16 / 17 / 18.0"
 echo "5. Back"
@@ -6048,6 +6079,10 @@ if [[ $mini4_opts_16 == 1 ]]; then
     fi
     if [[ $VERSION == 16.7* ]]; then
         echo "iPadOS 16.7.x support has not been tested, so it is disabled."
+        exit 1
+    fi
+    if [[ $VERSION != 16.1* && $IDENTIFIER == iPad5,3 ]]; then
+        echo "iPad Air 2 iPadOS 16.2+ support is not added yet!"
         exit 1
     fi
     opts_menu_mini4_ipados16
@@ -6274,7 +6309,7 @@ echo "1. Restore (with SHSH blobs)"
 echo "2. Restore (Tethered)"
 echo "3. Restore to 10.3.3 untethered (some A7 devices only)"
 echo "4. Just Boot"
-if [[ $IDENTIFIER == iPad5,1 ]]; then
+if [[ $IDENTIFIER == iPad5,1 || $IDENTIFIER == iPad5,3 ]]; then
     # add special option
     echo "5. Install iPadOS 16 / 17 / 18.0"
     echo "6. Back"
@@ -6296,13 +6331,13 @@ elif [[ $restore_options == 3 ]]; then
     restore_a7_options
 elif [[ $restore_options == 4 ]]; then
     just_boot
-elif [[ $restore_options == 5 ]] && [[ $IDENTIFIER != iPad5,1 && $IDENTIFIER != iPod7,1 ]]; then
+elif [[ $restore_options == 5 ]] && [[ $IDENTIFIER != iPad5,1 && $IDENTIFIER != iPod7,1 && $IDENTIFIER != iPad5,3 ]]; then
     main_menu
-elif [[ $restore_options == 5 ]] && [[ $IDENTIFIER == iPad5,1 ]]; then
+elif [[ $restore_options == 5 ]] && [[ $IDENTIFIER == iPad5,1 || $IDENTIFIER == iPad5,3 ]]; then
     opts_menu_mini4_ipados16
 elif [[ $restore_options == 5 ]] && [[ $IDENTIFIER == iPod7,1 ]]; then
     opts_menu_ipodtouch6_ios13
-elif [[ $restore_options == 6 ]] && [[ $IDENTIFIER == iPad5,1 || $IDENTIFIER == iPod7,1 ]]; then
+elif [[ $restore_options == 6 ]] && [[ $IDENTIFIER == iPad5,1 || $IDENTIFIER == iPod7,1 || $IDENTIFIER == iPad5,3 ]]; then
     main_menu
 else
     echo "Invalid option. Exiting."
