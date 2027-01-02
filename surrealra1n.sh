@@ -1335,6 +1335,15 @@ else
     cd ..
 fi
 
+if [[ ! -f "./bin/sepfix" || "sep-bridge/ascm-bridge-a12-a13.c" -nt "./bin/sepfix" ]]; then
+    echo "Building sepfix..."
+    mkdir -p bin
+    gcc sep-bridge/ascm-bridge-a12-a13.c -o bin/sepfix
+    if [[ $dist == 3 || $dist == 4 ]]; then
+        xattr -c bin/sepfix 2>/dev/null || true
+    fi
+fi
+
 #echo "Checking for dependencies that are required for usbliter8ctl, assuming Python3 is on your system"
 # Check required packages
 #PACKAGES=("pyusb" "usb")
@@ -2855,12 +2864,20 @@ else
     restore_ramdisk_dmg=$(find_dmg tmp1 smallest)
 fi
 if [[ $VERSION == 14.* ]] && [[ $IDENTIFIER == iPhone10* ]]; then
+    mkdir -p work
     ./bin/img4 -i tmp1/$KERNEL -o work/kernelboot.raw
     ./bin/Kernel64Patcher work/kernelboot.raw work/kernelboot.patch -b
+    if [[ $BUILD != 18A5342e ]]; then
+        mv -v work/kernelboot.patch work/kernelboot.patc
+        ./bin/sepfix work/kernelboot.patc work/kernelboot.patch # Fix native activation on A11 with iOS 16 SEP
+    fi
     ./bin/img4 -i work/kernelboot.patch -o tmp1/$KERNEL -A -T krnl -J || true
 elif [[ $VERSION == 15.* ]] && [[ $IDENTIFIER == iPhone10* ]]; then
+    mkdir -p work
     ./bin/img4 -i tmp1/$KERNEL -o work/kernelboot.raw
     ./bin/Kernel64Patcher work/kernelboot.raw work/kernelboot.patch -e -o -r -b15
+    mv -v work/kernelboot.patch work/kernelboot.patc
+    ./bin/sepfix work/kernelboot.patc work/kernelboot.patch # Fix native activation on A11 with iOS 16 SEP
     ./bin/img4 -i work/kernelboot.patch -o tmp1/$KERNEL -A -T krnl -J || true
 fi
 cd tmp1
@@ -2869,7 +2886,6 @@ cd ..
 rm -rf "tmp2"
 mv -v custom.ipsw $restoredir/custom.ipsw
 mkdir -p work
-update_ramdisk_dmg=$(find_dmg tmp1 largest 1073741824)
 if [[ $VERSION == 10.2* || $VERSION == 10.1* ]]; then
     cp -v tmp1/$KERNEL10 work/kernel.im4p
 else
@@ -2914,34 +2930,6 @@ if [[ $IDENTIFIER == iPhone10,3 || $IDENTIFIER == iPhone10,6 ]]; then # do some 
 fi
 # pack rdsk into im4p
 ./bin/img4 -i work/ramdisk.raw -o $restoredir/ramdisk.im4p -A -T rdsk
-if [[ $IDENTIFIER == iPhone10* ]]; then
-    # do update ramdisk stuff so 14.0b4 to 14.3-15.6.1 update install is possible
-    ./bin/img4 -i $update_ramdisk_dmg -o work/ramdisk.raw
-    ./bin/hfsplus work/ramdisk.raw extract usr/sbin/asr work/asr
-    ./bin/asr64_patcher work/asr work/asr_patched
-    ./bin/ldid -e work/asr > work/ents.plist
-    ./bin/ldid -Swork/ents.plist work/asr_patched
-    ./bin/hfsplus work/ramdisk.raw rm usr/sbin/asr 
-    ./bin/hfsplus work/ramdisk.raw add work/asr_patched usr/sbin/asr
-    ./bin/hfsplus work/ramdisk.raw chmod 100755 usr/sbin/asr
-    ./bin/hfsplus work/ramdisk.raw extract usr/lib/libimg4.dylib work/libimg4.dylib
-    ./bin/libimg4_patcher work/libimg4.dylib work/libimg4.patch
-    ./bin/ldid -Swork/ents.plist work/libimg4.patch
-    ./bin/hfsplus work/ramdisk.raw rm usr/lib/libimg4.dylib 
-    ./bin/hfsplus work/ramdisk.raw add work/libimg4.patch usr/lib/libimg4.dylib
-    ./bin/hfsplus work/ramdisk.raw chmod 100755 usr/lib/libimg4.dylib
-    if [[ $IDENTIFIER == iPhone10,3 || $IDENTIFIER == iPhone10,6 ]]; then # do some ipx patching
-        ./bin/hfsplus work/ramdisk.raw extract usr/local/bin/restored_update work/restored_external
-        ./bin/ipx_restored_patcher work/restored_external work/restored_patch # use restored patcher by Mineek
-        ./bin/ldid -e work/restored_external > work/ents.plist
-        ./bin/ldid -Swork/ents.plist work/restored_patch
-        ./bin/hfsplus work/ramdisk.raw rm usr/local/bin/restored_update
-        ./bin/hfsplus work/ramdisk.raw add work/restored_patch usr/local/bin/restored_update
-        ./bin/hfsplus work/ramdisk.raw chmod 100755 usr/local/bin/restored_update
-    fi
-    # pack rdsk into im4p
-    ./bin/img4 -i work/ramdisk.raw -o $restoredir/updateramdisk.im4p -A -T rdsk
-fi
 # Wrap up
 rm -rf "tmp1"
 rm -rf "work"
@@ -3894,11 +3882,10 @@ fi
 
 if [[ $IDENTIFIER == iPhone10* ]] && [[ $VERSION == 14.3* || $VERSION == 14.4* || $VERSION == 14.5* || $VERSION == 14.6* || $VERSION == 14.7* || $VERSION == 14.8* || $VERSION == 15.* ]]; then
     echo "SEP is partially incompatible, read the following:"
-    echo "The device will be unable to activate after the restore."
-    echo "You will need to tether restore to 14.0 beta 4 first, activate the device, then tether restore to the desired version."
+    echo "Native activation is patched via ASCM SEP bridge (clean install; 14.0 beta 4 is no longer required)."
     echo "Sideloading outside of TrollStore may or may not work, your mileage may vary."
     echo "And potentially other broken features"
-    echo "You cannot set a Passcode or use Touch ID because of BPR being enforced"
+    echo "You cannot set a Passcode or use Touch ID / Face ID because of BPR being enforced"
     read -p "Press enter to continue"
 elif [[ $IDENTIFIER == iPad5* ]] && [[ $VERSION == 14.* || $VERSION == 15.* ]]; then
     echo "Your device may have deep sleep issues after this restore"
@@ -4065,11 +4052,7 @@ elif [[ $IDENTIFIER == iPad5,1 || $IDENTIFIER == iPad5,2 ]] && [[ $VERSION == 11
     done
 else
     prepatch_ibssibec_fr
-    if [[ $IDENTIFIER == iPhone10* ]] && [[ $VERSION == 14.* || $VERSION == 15.* ]] && [[ $BUILD != 18A5342e ]]; then
-        ramdisk_det="updateramdisk"
-    else
-        ramdisk_det="ramdisk"
-    fi
+    ramdisk_det="ramdisk"
     while true; do
         set +e
         sudo FUTURERESTORE_I_SOLEMNLY_SWEAR_THAT_I_AM_UP_TO_NO_GOOD=1 \

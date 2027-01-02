@@ -1,9 +1,10 @@
 /*
- * sepfix.c -- AppleSEPCredentialManager iOS 15.5 -> 16.0 protocol bridge patcher.
+ * sepfix.c -- AppleSEPCredentialManager iOS 14/15 -> 16.0+ protocol bridge patcher.
+ * Supports both arm64e (A12/A13, PAC) and arm64 (A11, non-PAC) kernels.
  *
- * Usage: sepfix <input 15 kernel> <output 15 kernel>
+ * Usage: sepfix <input 14/15 kernel> <output 14/15 kernel>
  *
- * Confirmed on-device: patching a tether-downgraded iPhone SE (2nd gen) running
+ * Confirmed on-device (arm64e): patching a tether-downgraded iPhone SE (2nd gen) running
  * iOS 15.5 against a newer SEP firmware (observed with SEP 27.2.1, latest at
  * time of writing) restores real native activation. Before the patch,
  * mobileactivationd's request-4 attestation call returned acmErr=-5 and the
@@ -11,8 +12,13 @@
  * because the activation server cannot be reached". With the patch, the
  * device completes normal activation through Apple's servers and can reach
  * the home screen. Tether-downgrading to iOS 16.0 on the same SEP
- * worked without any patch; this patcher brings 15.5 up to parity by
- * speaking the same outer-request framing that 16.0 uses.
+ * worked without any patch; this patcher brings iOS 14/15 up to parity by
+ * speaking the same outer-request framing that 16.0+ uses.
+ *
+ * On A11 (arm64, no PAC, latest signed SEP 16.7.x), AppleSEPCredentialManager
+ * uses the exact same 28-byte outer-request framing and response header skip,
+ * so the bridge emits plain arm64 prolog/epilog (no PACIBSP, RET instead of
+ * RETAB) and locates function entries via LC_FUNCTION_STARTS.
  *
  * Contract (see sepfix-plan.txt):
  *   - No fixed offsets. Every patch site is located by anchored signature
@@ -27,13 +33,13 @@
  * outer-request header matching iOS 16.0's wire format. The bridge body lives
  * in a verified cave inside __TEXT_EXEC (ref-free, between kexts). Scratch
  * for {prefix || payload} lives on the bridge's OWN stack frame -- cave
- * memory is in __TEXT_EXEC and KTRR/CTRR-locks read-only on arm64e, so
+ * memory is in __TEXT_EXEC and KTRR/CTRR-locks read-only on arm64/arm64e, so
  * writes into any cave fault at EL1 (this is what panicked the first
  * iteration right before backboardd launched).
  *
- * Response path is intentionally NOT patched: iOS 15.5's parser reads the
+ * Response path is intentionally NOT patched: iOS 14/15's parser reads the
  * u16 header-length field at response+2 and skips that many bytes, which
- * is enough to transparently strip the 16.0 12-byte response prefix. Device
+ * is enough to transparently strip the 16.0+ 12-byte response prefix. Device
  * testing confirms this suffices for request-4 attestation retrieval and
  * the full activation flow.
  *
@@ -86,10 +92,12 @@ static void wr32(uint8_t *p, uint32_t v) {
 /* -------------------------------------------------------- Mach-O structure */
 
 /* We only parse the subset we need, all bounds-checked by hand. */
-#define MH_MAGIC_64   0xfeedfacfu
-#define LC_SEGMENT_64 0x19u
+#define MH_MAGIC_64        0xfeedfacfu
+#define LC_SEGMENT_64      0x19u
 #define LC_FUNCTION_STARTS 0x26u
-#define CPU_TYPE_ARM64 0x0100000cu
+#define CPU_TYPE_ARM64     0x0100000cu
+#define CPU_SUBTYPE_MASK   0x00ffffffu
+#define CPU_SUBTYPE_ARM64E 2u
 
 typedef struct {
     char     name[16];
@@ -109,6 +117,7 @@ typedef struct {
     size_t   size;
     uint32_t ncmds;
     size_t   sizeofcmds;
+    bool     is_arm64e;
     seg_t   *segs;
     size_t   nseg;
     /* function starts, resolved to VAs, sorted */
@@ -145,6 +154,8 @@ static void parse_macho(image_t *im) {
     if (magic != MH_MAGIC_64) die("not a 64-bit little-endian Mach-O (magic 0x%08x)", magic);
     uint32_t cpu = rd32(im->buf + 4);
     if (cpu != CPU_TYPE_ARM64) die("not arm64 (cpu type 0x%08x)", cpu);
+    uint32_t cpusubtype = rd32(im->buf + 8);
+    im->is_arm64e = ((cpusubtype & CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E);
     im->ncmds = rd32(im->buf + 16);
     im->sizeofcmds = rd32(im->buf + 20);
     if (im->sizeofcmds > im->size - 32) die("load commands exceed file");
@@ -189,14 +200,15 @@ static void parse_macho(image_t *im) {
         off += cs;
     }
 
-    /* Decode LC_FUNCTION_STARTS as a ULEB128 diff list over the first __TEXT_EXEC base. */
-    uint64_t text_exec_base = 0;
+    /* Decode LC_FUNCTION_STARTS as a ULEB128 diff list relative to __TEXT. */
+    uint64_t text_base = 0;
     for (size_t i = 0; i < im->nseg; i++) {
-        if (!strncmp(im->segs[i].name, "__TEXT_EXEC", 16)) {
-            text_exec_base = im->segs[i].vmaddr;
+        if (!strncmp(im->segs[i].name, "__TEXT", 16)) {
+            text_base = im->segs[i].vmaddr;
             break;
         }
     }
+    if (!text_base && im->nseg > 0) text_base = im->segs[0].vmaddr;
     off = 32;
     for (uint32_t i = 0; i < im->ncmds; i++) {
         uint32_t cmd = rd32(im->buf + off);
@@ -230,7 +242,7 @@ static void parse_macho(image_t *im) {
                     if (!n2) die("oom starts");
                     out = n2;
                 }
-                out[n++] = text_exec_base + cur;
+                out[n++] = text_base + cur;
             }
             im->starts = out;
             im->nstarts = n;
@@ -244,9 +256,9 @@ static void parse_macho(image_t *im) {
 
 /*
  * The small ARM64 subset we care about:
- *   PACIBSP            0xd503237f    function prolog hallmark
- *   RETAB              0xd65f0fff    function epilog (we accept RET too)
- *   RET                0xd65f03c0
+ *   PACIBSP            0xd503237f    arm64e function prolog hallmark
+ *   RETAB              0xd65f0fff    arm64e function epilog
+ *   RET                0xd65f03c0    arm64 function epilog
  *   B   imm26          000101        pc-relative branch
  *   BL  imm26          100101        pc-relative call
  *   B.cond            01010100        19-bit imm
@@ -259,6 +271,14 @@ static void parse_macho(image_t *im) {
  */
 
 static bool is_pacibsp(uint32_t w) { return w == 0xd503237fu; }
+
+static bool is_arm64_prologue(uint32_t w) {
+    /* sub sp, sp, #imm */
+    if ((w & 0xffc003ffu) == 0xd10003ffu) return true;
+    /* stp Xt1, Xt2, [sp, #-imm]! (pre-index stack frame setup) */
+    if ((w & 0xffc003e0u) == 0xa98003e0u) return true;
+    return false;
+}
 
 static bool decode_bl(uint32_t w, int64_t *rel) {
     if ((w & 0xfc000000u) != 0x94000000u) return false;
@@ -306,8 +326,25 @@ static int cmp_u64(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-/* function-start helpers removed: anchor discovery scans __TEXT_EXEC
- * directly for the REQ4 instruction template, which is unique. */
+static bool has_func_start(const image_t *im, uint64_t va) {
+    size_t a = 0, b = im->nstarts;
+    while (a < b) {
+        size_t m = a + (b - a) / 2;
+        if (im->starts[m] < va) a = m + 1;
+        else b = m;
+    }
+    return (a < im->nstarts && im->starts[a] == va);
+}
+
+static uint64_t enclosing_func_start(const image_t *im, uint64_t va) {
+    size_t a = 0, b = im->nstarts;
+    while (a < b) {
+        size_t m = a + (b - a) / 2;
+        if (im->starts[m] <= va) a = m + 1;
+        else b = m;
+    }
+    return a ? im->starts[a - 1] : 0;
+}
 
 /* ----------------------------------------------------- string discovery */
 
@@ -635,29 +672,45 @@ static void discover(image_t *im, anchors_t *a) {
     a->sendsep = (uint64_t)((int64_t)a->req4_call + rel);
 
     size_t ss_off = va_to_off(im, a->sendsep, 4);
-    if (!is_pacibsp(rd32(im->buf + ss_off)))
-        die("sendSEPCommand does not begin with PACIBSP");
-
-    /* 4. Walk back from REQ4_SETUP to find enclosing _performCommand's
-     *    PACIBSP. Bounded scan of 0x400 bytes. */
-    a->performcmd = 0;
-    for (size_t back = 0; back <= 0x400; back += 4) {
-        uint64_t va = a->req4_setup - back;
-        size_t o = va_to_off(im, va, 4);
-        if (is_pacibsp(rd32(im->buf + o))) {
-            a->performcmd = va;
-            break;
-        }
+    uint32_t ss_w0 = rd32(im->buf + ss_off);
+    if (im->is_arm64e) {
+        if (!is_pacibsp(ss_w0))
+            die("sendSEPCommand does not begin with PACIBSP");
+    } else {
+        if (!has_func_start(im, a->sendsep) || !is_arm64_prologue(ss_w0))
+            die("sendSEPCommand at 0x%" PRIx64 " is not a valid arm64 function entry (w0=0x%08x)",
+                a->sendsep, ss_w0);
     }
-    if (!a->performcmd) die("could not find _performCommand PACIBSP");
 
-    /* 5. Sanity: version-string XREF must be a descendant of sendSEPCommand,
-     *    i.e. inside some function whose nearest BL caller chain leads back
-     *    to req4_call (or more loosely: the XREF address lies between
-     *    sendSEPCommand's entry and the next function start). */
-    if (xrefs[0].site < a->sendsep)
-        die("version-string XREF at 0x%" PRIx64 " precedes sendSEPCommand entry",
-            xrefs[0].site);
+    /* 4. Find enclosing _performCommand entry.
+     *    On arm64e, walk back <= 0x400 bytes for PACIBSP.
+     *    On arm64 (A11), resolve via LC_FUNCTION_STARTS and verify prologue. */
+    a->performcmd = 0;
+    if (im->is_arm64e) {
+        for (size_t back = 0; back <= 0x400; back += 4) {
+            uint64_t va = a->req4_setup - back;
+            size_t o = va_to_off(im, va, 4);
+            if (is_pacibsp(rd32(im->buf + o))) {
+                a->performcmd = va;
+                break;
+            }
+        }
+        if (!a->performcmd) die("could not find _performCommand PACIBSP");
+    } else {
+        uint64_t fn = enclosing_func_start(im, a->req4_setup);
+        if (!fn || a->req4_setup - fn > 0x400)
+            die("could not find enclosing _performCommand in LC_FUNCTION_STARTS");
+        uint32_t pc_w0 = rd32(im->buf + va_to_off(im, fn, 4));
+        if (!is_arm64_prologue(pc_w0))
+            die("_performCommand at 0x%" PRIx64 " has unexpected prologue 0x%08x", fn, pc_w0);
+        a->performcmd = fn;
+    }
+
+    /* 5. Sanity: version-string XREF must belong to sendSEPCommand. */
+    if (xrefs[0].site < a->sendsep ||
+        enclosing_func_start(im, xrefs[0].site) != a->sendsep)
+        die("version-string XREF at 0x%" PRIx64 " is not inside sendSEPCommand (0x%" PRIx64 ")",
+            xrefs[0].site, a->sendsep);
 
     /* 6. sendSEPCommand must have >= 2 BL callers (startup + request-4). */
     uint64_t sites[16];
@@ -845,7 +898,7 @@ static size_t emit(uint8_t *buf, size_t at, uint32_t word) {
 }
 
 static size_t build_bridge(uint8_t *buf, uint64_t bridge_va,
-                           uint64_t sendsep_va) {
+                           uint64_t sendsep_va, bool is_arm64e) {
     size_t at = 0;
     /* prolog: 0x200-byte frame (cave memory is KTRR-locked read-only, so
      * scratch lives on our own stack instead).
@@ -856,7 +909,8 @@ static size_t build_bridge(uint8_t *buf, uint64_t bridge_va,
      *   [sp+0x1E0..0x1F0]  x23/x24
      *   [sp+0x1F0..0x200]  FP/LR
      *   caller_sp == our sp + 0x200 == x29 + 0x10; metadata at [x29+0x10]. */
-    at = emit(buf, at, 0xd503237fu); /* pacibsp */
+    if (is_arm64e)
+        at = emit(buf, at, 0xd503237fu); /* pacibsp */
     at = emit(buf, at, 0xd10803ffu); /* sub sp, sp, #0x200 */
     at = emit(buf, at, 0xa91f7bfdu); /* stp x29, x30, [sp, #0x1F0] */
     at = emit(buf, at, 0x9107c3fdu); /* add x29, sp, #0x1F0 */
@@ -870,7 +924,6 @@ static size_t build_bridge(uint8_t *buf, uint64_t bridge_va,
     at = emit(buf, at, 0xaa0403f6u); /* mov x22, x4 */
     at = emit(buf, at, 0xaa0503f7u); /* mov x23, x5 */
     at = emit(buf, at, 0xaa0603f8u); /* mov x24, x6 */
-    at = emit(buf, at, 0xf9400bb9u); /* ldr x25, [x29, #0x10]  (metadata ptr from caller_sp[0]) */
 
     /* size guard: MOV x8, #STACK_SCRATCH then CMP x22, x8 then B.HI Lerr */
     if (STACK_SCRATCH > 0xffff) die("imm16 out of range");
@@ -963,9 +1016,11 @@ static size_t build_bridge(uint8_t *buf, uint64_t bridge_va,
     /* Fused length = inLen + 28 */
     at = emit(buf, at, 0x910072d1u);              /* add x17, x22, #28 */
 
-    /* Store metadata ptr at our [sp+0] so sendSEPCommand sees it as its
-     * 9th arg (same contract as the original request-4 call site). */
-    at = emit(buf, at, 0xf90003f9u);              /* str x25, [sp, #0] */
+    /* Forward metadata ptr from caller_sp[0] ([x29+0x10]) to our [sp+0] using
+     * caller-saved x8 so sendSEPCommand sees it as its 9th arg without
+     * clobbering any callee-saved register. */
+    at = emit(buf, at, 0xf9400ba8u);              /* ldr x8, [x29, #0x10] */
+    at = emit(buf, at, 0xf90003e8u);              /* str x8, [sp, #0] */
 
     /* Setup sendSEP args and call. */
     at = emit(buf, at, 0xaa1303e0u);              /* mov x0, x19 */
@@ -1005,7 +1060,7 @@ static size_t build_bridge(uint8_t *buf, uint64_t bridge_va,
     at = emit(buf, at, 0xa95c53f3u);              /* ldp x19, x20, [sp, #0x1C0] */
     at = emit(buf, at, 0xa95f7bfdu);              /* ldp x29, x30, [sp, #0x1F0] */
     at = emit(buf, at, 0x910803ffu);              /* add sp, sp, #0x200 */
-    at = emit(buf, at, 0xd65f0fffu);              /* retab */
+    at = emit(buf, at, is_arm64e ? 0xd65f0fffu : 0xd65f03c0u); /* retab / ret */
 
     if (at > BRIDGE_MAX_BYTES) die("bridge too large (%zu > %d)", at, BRIDGE_MAX_BYTES);
     return at;
@@ -1055,7 +1110,7 @@ static void publish(const char *in_path, const char *out_path,
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        fprintf(stderr, "usage: %s <input 15 kernel> <output 15 kernel>\n", argv[0]);
+        fprintf(stderr, "usage: %s <input 14/15 kernel> <output 14/15 kernel>\n", argv[0]);
         return 2;
     }
     const char *in_path = argv[1];
@@ -1083,6 +1138,7 @@ int main(int argc, char **argv) {
 
     anchors_t a;
     discover(&im, &a);
+    fprintf(stderr, "arch: %s\n", im.is_arm64e ? "arm64e (PAC)" : "arm64 (non-PAC)");
     fprintf(stderr, "anchors:\n");
     fprintf(stderr, "  version string      0x%" PRIx64 "\n", a.str_version);
     fprintf(stderr, "  _performCommand     0x%" PRIx64 "\n", a.performcmd);
@@ -1092,15 +1148,17 @@ int main(int argc, char **argv) {
 
     /* Find cave for the bridge code only; scratch lives on the bridge's
      * stack frame because cave memory is in __TEXT_EXEC and KTRR-locked
-     * read-only on arm64e. */
-    cave_t cave = find_cave(&im, BRIDGE_MAX_BYTES + 32, a.req4_call);
+     * read-only on arm64/arm64e. */
+    cave_t cave = find_cave(&im, BRIDGE_MAX_BYTES + 48, a.req4_call);
     fprintf(stderr, "cave: 0x%" PRIx64 "..0x%" PRIx64 " (%" PRIu64 " bytes) fileoff=0x%zx\n",
             cave.va, cave.end, cave.end - cave.va, cave.fileoff);
 
-    uint64_t bridge_va = cave.va;
+    uint64_t bridge_va = (cave.va + 15ULL) & ~15ULL;
     uint8_t bridge_bytes[BRIDGE_MAX_BYTES];
     memset(bridge_bytes, 0, sizeof(bridge_bytes));
-    size_t bridge_len = build_bridge(bridge_bytes, bridge_va, a.sendsep);
+    size_t bridge_len = build_bridge(bridge_bytes, bridge_va, a.sendsep, im.is_arm64e);
+    if (bridge_va + bridge_len > cave.end)
+        die("aligned bridge does not fit in cave");
     fprintf(stderr, "bridge: %zu bytes at 0x%" PRIx64 " (stack scratch %d B, max payload %d B)\n",
             bridge_len, bridge_va, STACK_SCRATCH + 28, STACK_SCRATCH);
 
